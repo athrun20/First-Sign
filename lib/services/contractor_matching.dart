@@ -102,60 +102,93 @@ abstract final class ContractorMatching {
   }
 
   /// Map one finding to a primary trade tag, or null if unknown.
+  ///
+  /// The finding title names the system that needs work, so it is read
+  /// first; the location comes next, and the insight text is only a last
+  /// resort, because insights often mention *other* systems ("water from the
+  /// roof can soak the foundation"). Words are matched whole, so
+  /// "weatherproof" is not "roof" and "leave" is not "eave". Within one piece
+  /// of text, specific trades (windows, fascia, gutters) are checked before
+  /// broad ones (roofing), so "Window Seal / Flashing Concern" goes to
+  /// windows rather than roofing.
   static String? tradeFromFinding(AnalysisIssue issue) {
-    final key = '${issue.title} ${issue.location} ${issue.insight}'
-        .toLowerCase();
-    if (key.contains('roof') ||
-        key.contains('shingle') ||
-        key.contains('ridge') ||
-        key.contains('underlayment') ||
-        key.contains('flashing') ||
-        key.contains('chimney')) {
-      return ContractorTrade.roofing;
+    // Downspout water dumping at the foundation is fixed at the gutters /
+    // downspouts, not by a foundation contractor.
+    if (issue.isGroundDrainageFinding) return ContractorTrade.gutters;
+    for (final text in [issue.title, issue.location, issue.insight]) {
+      final trade = _tradeFromText(text.toLowerCase());
+      if (trade != null) return trade;
     }
-    if (key.contains('gutter') ||
-        key.contains('downspout') ||
-        key.contains('eave') ||
-        key.contains('drainage')) {
-      return ContractorTrade.gutters;
+    return null;
+  }
+
+  /// Ordered trade rules: specific systems before broad ones.
+  static final List<(String, RegExp)> _tradeRules = [
+    (
+      ContractorTrade.windows,
+      _words(['window', 'glazing', 'glass', 'caulk', 'sash']),
+    ),
+    (ContractorTrade.fascia, _words(['fascia', 'soffit', 'trim rot'])),
+    (
+      ContractorTrade.gutters,
+      _words(['gutter', 'downspout', 'drainage', 'eave', 'overflow']),
+    ),
+    (
+      ContractorTrade.roofing,
+      _words([
+        'roof',
+        'roofing',
+        'roofline',
+        'shingle',
+        'ridge',
+        'underlayment',
+        'flashing',
+        'chimney',
+      ]),
+    ),
+    (
+      ContractorTrade.foundation,
+      _words(['foundation', 'settlement', 'grade line', 'masonry crack']),
+    ),
+    (
+      ContractorTrade.paint,
+      _words(['paint', 'peel', 'peeling', 'coating', 'blister', 'blistering']),
+    ),
+    (
+      ContractorTrade.siding,
+      _words([
+        'siding',
+        'cladding',
+        'vinyl',
+        'fiber cement',
+        'mismatched',
+        'wiring',
+        'cable clutter',
+      ]),
+    ),
+  ];
+
+  static final RegExp _crackWord = _words(['crack', 'cracked', 'cracking']);
+  static final RegExp _baseWord = _words(['base', 'masonry', 'concrete']);
+  static final RegExp _wallWord = _words(['wall']);
+  static final RegExp _exteriorWord = _words(['exterior']);
+
+  /// Whole-word matcher for any of [words] (a trailing "s" or "es" is allowed).
+  static RegExp _words(List<String> words) {
+    final alts = words.map(RegExp.escape).join('|');
+    return RegExp('\\b(?:$alts)(?:e?s)?\\b');
+  }
+
+  static String? _tradeFromText(String key) {
+    if (key.trim().isEmpty) return null;
+    for (final (trade, re) in _tradeRules) {
+      if (re.hasMatch(key)) return trade;
     }
-    if (key.contains('foundation') ||
-        key.contains('settlement') ||
-        key.contains('grade line') ||
-        (key.contains('crack') &&
-            (key.contains('base') ||
-                key.contains('masonry') ||
-                key.contains('concrete')))) {
+    if (_crackWord.hasMatch(key) && _baseWord.hasMatch(key)) {
       return ContractorTrade.foundation;
     }
-    if (key.contains('window') ||
-        key.contains('caulk') ||
-        key.contains('glazing')) {
-      return ContractorTrade.windows;
-    }
-    if (key.contains('fascia') ||
-        key.contains('soffit') ||
-        key.contains('trim rot')) {
-      return ContractorTrade.fascia;
-    }
-    if (key.contains('paint') ||
-        key.contains('peel') ||
-        key.contains('coating') ||
-        key.contains('blister')) {
-      return ContractorTrade.paint;
-    }
-    if (key.contains('siding') ||
-        key.contains('cladding') ||
-        key.contains('vinyl') ||
-        key.contains('fiber cement') ||
-        key.contains('mismatched') ||
-        key.contains('patched siding') ||
-        key.contains('wiring') ||
-        key.contains('cable clutter')) {
-      return ContractorTrade.siding;
-    }
     // Soft wall/exterior without a clearer system → siding bucket.
-    if (key.contains('wall') && key.contains('exterior')) {
+    if (_wallWord.hasMatch(key) && _exteriorWord.hasMatch(key)) {
       return ContractorTrade.siding;
     }
     return null;
@@ -204,11 +237,13 @@ abstract final class ContractorMatching {
     return (ok: specific, specific: specific, fallback: false);
   }
 
-  /// Token / substring overlap between service areas and a property address.
+  /// Whole-word overlap between service areas and a property address.
   ///
-  /// ZIP: 5-digit codes match as whole tokens. City / metro strings match if
-  /// either side contains the other (after lowercasing). Short tokens (< 3
-  /// chars) are ignored except pure digits of length ≥ 5 (ZIP).
+  /// ZIP: 5-digit codes match as whole tokens. Otherwise every word of the
+  /// area (3+ letters; state codes like "GA" are ignored) must appear as a
+  /// whole word in the address. So "Atlanta" matches "Atlanta, GA 30301",
+  /// but "New York" does not match "Newark" or "New Haven", and "North
+  /// Austin" does not match "North Main St, Dallas".
   static bool serviceAreaOverlapsAddress({
     required List<String> serviceAreas,
     required String propertyAddress,
@@ -216,24 +251,24 @@ abstract final class ContractorMatching {
     final addressNorm = _normalizeAreaText(propertyAddress);
     if (addressNorm.isEmpty) return false;
 
-    final addressTokens = _tokens(addressNorm);
+    final addressTokens = _tokens(addressNorm).toSet();
     final addressZips = addressTokens.where(_isZip).toSet();
 
     for (final raw in serviceAreas) {
       final area = _normalizeAreaText(raw);
       if (area.isEmpty) continue;
 
-      // Full-string containment either direction (city inside full address).
-      if (addressNorm.contains(area) || area.contains(addressNorm)) {
+      final areaTokens = _tokens(area);
+      if (areaTokens.any((t) => _isZip(t) && addressZips.contains(t))) {
         return true;
       }
 
-      final areaTokens = _tokens(area);
-      for (final t in areaTokens) {
-        if (_isZip(t) && addressZips.contains(t)) return true;
-        if (t.length < 3) continue;
-        if (addressNorm.contains(t)) return true;
-        // Multi-word area pieces already covered by full-string check.
+      final words = areaTokens
+          .where((t) => !_isZip(t) && !RegExp(r'^\d+$').hasMatch(t))
+          .where((t) => t.length >= 3)
+          .toList();
+      if (words.isNotEmpty && words.every(addressTokens.contains)) {
+        return true;
       }
     }
     return false;

@@ -29,6 +29,8 @@ jobs:
         run: flutter analyze
 
       - name: Test
+        # Run tests even when lint fails, so test results are always visible.
+        if: success() || failure()
         run: flutter test
 
       - name: Build web (release)

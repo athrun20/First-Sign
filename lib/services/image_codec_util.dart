@@ -30,7 +30,7 @@ class ImageCodecUtil {
         if (scaled.lengthInBytes <= budget) {
           return scaled.lengthInBytes < input.lengthInBytes ? scaled : input;
         }
-        return _shrinkToBudget(scaled, budget, side);
+        return await _shrinkToBudget(scaled, budget, side);
       } catch (_) {
         return input;
       }
@@ -39,7 +39,7 @@ class ImageCodecUtil {
     try {
       final current = await _scaleToSide(input, side);
       if (current.lengthInBytes <= budget) return current;
-      return _shrinkToBudget(current, budget, side);
+      return await _shrinkToBudget(current, budget, side);
     } catch (_) {
       // Last resort: hard truncate is invalid for images — return empty so
       // callers skip the photo rather than store multi-MB garbage.

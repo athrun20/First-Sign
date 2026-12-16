@@ -2098,6 +2098,27 @@ class ExteriorAnalysisService {
     return needles.any(c.contains);
   }
 
+  /// App-generated labels that only name a capture slot or Quick Scan area.
+  static final Set<String> _stockSlotLabels = {
+    for (final d in kGuidedShotChecklist) d.title.toLowerCase(),
+    for (final o in kQuickScanAreaOptions) o.label.toLowerCase(),
+    kQuickScanShotDef.title.toLowerCase(),
+    'quick scan photo',
+  };
+
+  /// Caption text that can describe what a photo shows: a custom label and
+  /// the file name. Stock slot titles ("Roof & eaves", "Front of home",
+  /// "Extra close-up 2", "Photo 3") are dropped because the app adds them to
+  /// every photo in that slot, whatever the photo shows.
+  static String _photoDescriptionText(CapturePhoto photo) {
+    final label = photo.label.trim().toLowerCase();
+    final stock =
+        _stockSlotLabels.contains(label) ||
+        label.startsWith('extra close-up') ||
+        RegExp(r'^photo \d+$').hasMatch(label);
+    return '${stock ? '' : label} ${photo.file.name}'.toLowerCase();
+  }
+
   /// Build soft label priors from guided slots, captions, and per-photo features.
   /// Helps full-frame defect close-ups (shingle fields, foundation cracks) that
   /// lack classic elevation geometry.
@@ -2177,11 +2198,17 @@ class ExteriorAnalysisService {
             // Never invent damage from a bare roof *slot tag* alone (indoor
             // mis-tags). Require guided roof language and/or roof-like texture.
             // allowDamageInvent is false when Vision/local is indoor-only.
+            // Read roof words only from text that describes this photo —
+            // never from the stock slot title. The default checklist title
+            // "Roof & eaves" says where the photo was taken, not what it
+            // shows; counting it here minted "Missing / Damaged Shingles"
+            // on every guided roof photo in local mode.
+            final userCaption = _photoDescriptionText(photo);
             final captionRoofLang =
-                caption.contains('roof') ||
-                caption.contains('shingle') ||
-                caption.contains('asphalt') ||
-                caption.contains('granule');
+                userCaption.contains('roof') ||
+                userCaption.contains('shingle') ||
+                userCaption.contains('asphalt') ||
+                userCaption.contains('granule');
             final textureOk =
                 f != null &&
                 (f.highTextureChaos ||

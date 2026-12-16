@@ -34,13 +34,13 @@ PmCoverageReport _fullCoverage({bool meets = true, int photoCount = 4}) {
         status: meets ? CaptureZoneStatus.captured : CaptureZoneStatus.missing,
         quality: ImageQualityBand.usable,
       ),
-      PmCoverageZone(
+      const PmCoverageZone(
         zoneId: 'surface_gutters_downspouts',
         surfaceType: SurfaceType.guttersDownspouts,
         status: CaptureZoneStatus.captured,
         quality: ImageQualityBand.usable,
       ),
-      PmCoverageZone(
+      const PmCoverageZone(
         zoneId: 'surface_foundation_visible',
         surfaceType: SurfaceType.foundationVisible,
         status: CaptureZoneStatus.captured,

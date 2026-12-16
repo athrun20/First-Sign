@@ -8,6 +8,7 @@ AnalysisIssue _issue({
   String location = 'Front elevation',
   String severity = 'Medium',
   int confidence = 85,
+  String? insight,
 }) {
   return AnalysisIssue(
     title: title,
@@ -15,7 +16,7 @@ AnalysisIssue _issue({
     severity: severity,
     cost: r'$500–$1,500',
     confidence: confidence,
-    insight: 'Screening note for $title',
+    insight: insight ?? 'Screening note for $title',
   );
 }
 
@@ -98,6 +99,95 @@ void main() {
           _issue(title: 'Cracked / Damaged Siding'),
         ),
         ContractorTrade.siding,
+      );
+    });
+
+    test('title decides the trade even when location names another system',
+        () {
+      // Real report locations: the old combined-text check sent these to
+      // roofing because "roof" or "fascia" appeared in the location.
+      expect(
+        ContractorMatching.tradeFromFinding(
+          _issue(
+            title: 'Possible Gutter Overflow',
+            location: 'Roof edge / gutters',
+          ),
+        ),
+        ContractorTrade.gutters,
+      );
+      expect(
+        ContractorMatching.tradeFromFinding(
+          _issue(
+            title: 'Peeling / Failing Exterior Paint',
+            location: 'Sun-exposed walls, trim & fascia',
+          ),
+        ),
+        ContractorTrade.paint,
+      );
+      expect(
+        ContractorMatching.tradeFromFinding(
+          _issue(
+            title: 'Foundation Crack / Settlement Signs',
+            location: 'Lower wall / grade line & corners',
+            insight: 'Keep gutters and downspouts discharging away from the '
+                'base so water does not widen the crack.',
+          ),
+        ),
+        ContractorTrade.foundation,
+      );
+    });
+
+    test('specific systems win over roofing inside one title', () {
+      expect(
+        ContractorMatching.tradeFromFinding(
+          _issue(
+            title: 'Window Seal / Flashing Concern',
+            location: 'Sills, heads & perimeter caulk',
+          ),
+        ),
+        ContractorTrade.windows,
+      );
+      expect(
+        ContractorMatching.tradeFromFinding(
+          _issue(
+            title: 'Eave, Fascia & Soffit Review',
+            location: 'Overhangs, fascia boards & soffit vents',
+          ),
+        ),
+        ContractorTrade.fascia,
+      );
+      expect(
+        ContractorMatching.tradeFromFinding(
+          _issue(title: 'Chimney & Step-Flashing Check'),
+        ),
+        ContractorTrade.roofing,
+      );
+    });
+
+    test('downspout water at the foundation routes to gutters', () {
+      expect(
+        ContractorMatching.tradeFromFinding(
+          _issue(
+            title: 'Water May Be Dumping Near Foundation',
+            location: 'Downspout outlets & soil at grade',
+          ),
+        ),
+        ContractorTrade.gutters,
+      );
+    });
+
+    test('matches whole words only', () {
+      // "weatherproof" is not "roof"; "leave" is not "eave".
+      expect(
+        ContractorMatching.tradeFromFinding(
+          _issue(
+            title: 'Surface Distress Detected',
+            location: 'Multiple exterior zones',
+            insight: 'Keeps the wall weatherproof; do not leave it for '
+                'another season.',
+          ),
+        ),
+        isNull,
       );
     });
   });
@@ -293,6 +383,30 @@ void main() {
         ContractorMatching.serviceAreaOverlapsAddress(
           serviceAreas: const ['30309'],
           propertyAddress: '12 10th St NW, Atlanta GA 30309',
+        ),
+        isTrue,
+      );
+    });
+
+    test('multi-word areas need every word as a whole word', () {
+      expect(
+        ContractorMatching.serviceAreaOverlapsAddress(
+          serviceAreas: const ['New York'],
+          propertyAddress: '22 Broad St, Newark, NJ 07102',
+        ),
+        isFalse,
+      );
+      expect(
+        ContractorMatching.serviceAreaOverlapsAddress(
+          serviceAreas: const ['North Austin'],
+          propertyAddress: '401 North Main St, Dallas, TX 75201',
+        ),
+        isFalse,
+      );
+      expect(
+        ContractorMatching.serviceAreaOverlapsAddress(
+          serviceAreas: const ['New York, NY'],
+          propertyAddress: '10 W 4th St, New York, NY 10012',
         ),
         isTrue,
       );

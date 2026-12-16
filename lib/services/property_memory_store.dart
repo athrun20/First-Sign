@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -139,17 +138,15 @@ class PropertyMemoryStore extends ChangeNotifier {
     final coverage = PropertyMemoryMapper.buildCoverage(saved);
 
     var bundle = _bundle;
-    if (bundle == null) {
-      bundle = PmPropertyMemoryBundle(
-        property: PmProperty(
-          id: 'property_local_1',
-          displayName: 'My home',
-          lifecycleState: PropertyLifecycleState.draft,
-          createdAt: now,
-          updatedAt: now,
-        ),
-      );
-    }
+    bundle ??= PmPropertyMemoryBundle(
+      property: PmProperty(
+        id: 'property_local_1',
+        displayName: 'My home',
+        lifecycleState: PropertyLifecycleState.draft,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
 
     // Retake: same SavedReport id → replace that scan/timepoint only.
     String? reuseScanId;
