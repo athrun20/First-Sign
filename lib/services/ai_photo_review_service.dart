@@ -1,0 +1,592 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+
+import '../models/analysis_models.dart';
+import '../models/capture_models.dart';
+import 'image_codec_util.dart';
+
+/// Reviews exterior photos with Claude, a vision model that actually looks at
+/// each photo, instead of hand-tuned pixel statistics.
+///
+/// The review is turned on by configuration only. Nothing is hardcoded:
+///
+/// ```bash
+/// # Development: call the Claude API straight from the app.
+/// flutter run --dart-define=ANTHROPIC_API_KEY=sk-ant-...
+///
+/// # Release: send photos to your own small server, which holds the key.
+/// flutter run --dart-define=AI_PHOTO_REVIEW_URL=https://your-server/review
+/// ```
+///
+/// Both values can also live in `formspree.env.json` and be passed with
+/// `--dart-define-from-file=formspree.env.json`. See docs/AI_PHOTO_REVIEW_SETUP.md.
+///
+/// A key built into an app can be pulled out of it, so a store release should
+/// use [proxyUrl] and keep the key on the server.
+class AiPhotoReviewService {
+  AiPhotoReviewService({
+    String? apiKey,
+    String? proxyUrl,
+    String? model,
+    http.Client? client,
+    Future<Uint8List> Function(Uint8List bytes)? prepareImage,
+    this.timeout = const Duration(seconds: 120),
+  }) : apiKey = _clean(
+         apiKey ?? const String.fromEnvironment('ANTHROPIC_API_KEY'),
+       ),
+       proxyUrl = _clean(
+         proxyUrl ?? const String.fromEnvironment('AI_PHOTO_REVIEW_URL'),
+       ),
+       model =
+           _clean(
+             model ?? const String.fromEnvironment('AI_PHOTO_REVIEW_MODEL'),
+           ).isEmpty
+           ? defaultModel
+           : _clean(
+               model ?? const String.fromEnvironment('AI_PHOTO_REVIEW_MODEL'),
+             ),
+       _prepareImage = prepareImage ?? _defaultPrepare {
+    _client = client;
+  }
+
+  static const String defaultModel = 'claude-opus-5-5';
+  static const String apiUrl = 'https://api.anthropic.com/v1/messages';
+  static const String apiVersion = '2026-10-21';
+
+  /// Most photos sent in one review. Extra photos are left out.
+  static const int maxPhotos = 8;
+
+  /// Long side the model reads at full detail; larger images are shrunk.
+  static const int maxImageSide = 1568;
+  static const int maxImageBytes = 3500 * 1024;
+
+  final String apiKey;
+  final String proxyUrl;
+  final String model;
+  final Duration timeout;
+  http.Client? _client;
+  final Future<Uint8List> Function(Uint8List bytes) _prepareImage;
+
+  http.Client get _http => _client ??= http.Client();
+
+  /// True when a key or a review server is configured.
+  bool get isConfigured => apiKey.isNotEmpty || proxyUrl.isNotEmpty;
+
+  /// Titles the rest of the app understands (twin zones, retakes, contractor
+  /// routing). The model may only pick from these.
+  static const Map<String, String> findingCatalog = {
+    'Missing / Damaged Shingles':
+        'Shingles plainly missing, torn, lifted, creased or broken on a roof.',
+    'Roof Surface Wear / Possible Impact':
+        'Dents, bruises or scuffs on roofing that could be hail or impact.',
+    'Roof Surface Wear':
+        'General weathering of roofing: curling, cupping, moss, uneven color.',
+    'Shingle Granule Loss & Aging':
+        'Bald or smooth patches, granules washing into gutters, an old roof.',
+    'Chimney & Step-Flashing Check':
+        'Chimney masonry, crown or the flashing where roof meets a wall or chimney.',
+    'Possible Gutter Overflow':
+        'Gutters clogged, sagging, overflowing, pulled away, or water stains below them.',
+    'Drainage Check':
+        'Downspouts or grading that may send water the wrong way; no damage seen yet.',
+    'Water May Be Dumping Near Foundation':
+        'Downspout missing an extension, or water pooling or splashing at the base of the wall.',
+    'Eave, Fascia & Soffit Review':
+        'Eaves, fascia or soffit worth a closer look: gaps, loose boards, peeling.',
+    'Fascia / Soffit Moisture Risk':
+        'Rot, dark water staining or soft-looking wood at fascia or soffit.',
+    'Foundation Crack / Settlement Signs':
+        'Visible cracks in the foundation or masonry base, stair-step cracks, heaving.',
+    'Foundation & Grade Review':
+        'Soil sloping toward the house, exposed foundation worth watching, no clear crack.',
+    'Peeling / Failing Exterior Paint':
+        'Paint flaking, peeling, blistering or bare wood showing.',
+    'Paint Film Aging': 'Paint faded, chalky or thin, but still holding.',
+    'Cracked / Damaged Siding':
+        'Siding cracked, broken, holed, warped or missing pieces.',
+    'Mismatched / Patched Siding':
+        'Siding replaced with a different color or style, patched areas.',
+    'Siding Condition Review':
+        'Siding that looks worn or loose but shows no clear break.',
+    'Moisture Staining on Cladding':
+        'Water streaks, mildew, algae or dark staining on walls.',
+    'Exterior Wiring / Surface Cables':
+        'Loose or poorly fastened cables or wires on the outside wall.',
+    'Heavy Exterior Wiring / Cable Clutter':
+        'Many cables or wires tangled or run across the exterior.',
+    'Window Seal / Flashing Concern':
+        'Failed caulk, gaps or staining around a window or door frame.',
+    'Window & Opening Inspection':
+        'Window or door that looks worn and should be checked, no clear failure.',
+    'Broken / Damaged Window Glass': 'Cracked, broken or boarded-up glass.',
+    'Metal Corrosion / Rust Staining':
+        'Rust on metal parts, rust streaks running down a surface.',
+    'Vegetation Encroaching on Structure':
+        'Plants, vines or branches touching or growing on the house or roof.',
+    'Landscape Clearance Recommended':
+        'Plants close to the house that should be trimmed back before they touch it.',
+    'Limited Visibility — Closer Photo Needed':
+        'Something may be wrong but the photo is too dark, blurry or far away to tell.',
+    'General Exterior Condition Scan':
+        'A real but minor exterior concern that fits none of the titles above.',
+  };
+
+  static const List<String> severities = ['Low', 'Medium', 'High'];
+
+  /// Runs the review. Throws [AiPhotoReviewException] when the service is not
+  /// configured, cannot be reached, or returns something unusable, so the
+  /// caller can fall back to the on-device check.
+  Future<AnalysisReport> review(
+    List<Uint8List> imageBytes,
+    List<CapturePhoto> photos,
+  ) async {
+    if (!isConfigured) {
+      throw const AiPhotoReviewException('AI photo review is not configured');
+    }
+    final count = min(imageBytes.length, maxPhotos);
+    if (count == 0) {
+      throw const AiPhotoReviewException('No photos to review');
+    }
+
+    final content = <Map<String, Object?>>[];
+    for (var i = 0; i < count; i++) {
+      final prepared = await _prepareImage(imageBytes[i]);
+      final label = i < photos.length ? photos[i].label.trim() : '';
+      content.add({
+        'type': 'text',
+        'text': 'Photo ${i + 1}${label.isEmpty ? '' : ' (labeled "$label")'}:',
+      });
+      content.add({
+        'type': 'image',
+        'source': {
+          'type': 'base64',
+          'media_type': mediaTypeOf(prepared),
+          'data': base64Encode(prepared),
+        },
+      });
+    }
+    content.add({'type': 'text', 'text': _userInstruction(count)});
+
+    final body = buildRequestBody(content);
+    final headers = <String, String>{'content-type': 'application/json'};
+    final Uri uri;
+    if (proxyUrl.isNotEmpty) {
+      // The server adds the key; the app never holds it.
+      uri = Uri.parse(proxyUrl);
+    } else {
+      uri = Uri.parse(apiUrl);
+      headers['x-api-key'] = apiKey;
+      headers['anthropic-version'] = apiVersion;
+      headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
+      if (kIsWeb) {
+        headers['anthropic-dangerous-direct-browser-access'] = 'true';
+      }
+    }
+
+    Future<http.Response> send(Map<String, Object?> b) async {
+      try {
+        return await _http
+            .post(uri, headers: headers, body: jsonEncode(b))
+            .timeout(timeout);
+      } catch (e) {
+        throw AiPhotoReviewException('Could not reach the AI photo review: $e');
+      }
+    }
+
+    var response = await send(body);
+    if (response.statusCode == 400 &&
+        response.body.toLowerCase().contains('fallback')) {
+      // An account or server that doesn't take refusal fallbacks: ask again
+      // without them rather than giving up on the AI review.
+      body.remove('fallbacks');
+      headers.remove('anthropic-beta');
+      response = await send(body);
+    }
+    if (response.statusCode != 200) {
+      throw AiPhotoReviewException(
+        'AI photo review returned ${response.statusCode}',
+      );
+    }
+
+    return parseResponse(
+      utf8.decode(response.bodyBytes),
+      photos: photos,
+      photoCount: count,
+    );
+  }
+
+  /// The Messages API request body (without images' surrounding transport).
+  Map<String, Object?> buildRequestBody(List<Map<String, Object?>> content) {
+    return {
+      'model': model,
+      'max_tokens': 16000,
+      // Route to another model if this one declines, instead of failing.
+      'fallbacks': 'default',
+      'system': systemPrompt,
+      'output_config': {
+        'effort': 'medium',
+        'format': {'type': 'json_schema', 'schema': responseSchema},
+      },
+      'messages': [
+        {'role': 'user', 'content': content},
+      ],
+    };
+  }
+
+  static String get systemPrompt {
+    final catalog = findingCatalog.entries
+        .map((e) => '- ${e.key}: ${e.value}')
+        .join('\n');
+    return '''
+You review photos a homeowner took of the outside of their house for First Sign, an app that helps them plan repairs and find a contractor. Your findings decide which contractor the homeowner is sent to and how urgent the work looks, so a wrong finding costs them real money or time.
+
+Report only what you can actually see in the pixels. A photo's label (for example "Roof & eaves") only says what the homeowner meant to photograph; it is not evidence that anything is wrong. Do not report a problem because it is common for that part of a house.
+
+Pick each finding's title from this list, choosing the most specific title that fits what you see:
+$catalog
+
+Severity:
+- High: active damage that can let water in or get worse quickly (missing shingles, broken glass, a large foundation crack, a gutter pulled off).
+- Medium: a real problem to fix this season.
+- Low: wear to watch or plan for.
+
+Confidence is 0 to 100 and should match how clearly the photo shows the problem. When something might be wrong but the photo is too dark, blurry or far away to judge, use "Limited Visibility — Closer Photo Needed" or set needs_closer_photo to true with confidence under 65, rather than guessing.
+
+Give a typical United States repair cost range in whole dollars for each finding (cost_low and cost_high), or 0 and 0 when it cannot be priced from photos.
+
+If none of the photos show the outside of a house, set shows_home_exterior to false and return no findings. A healthy house should get no findings; do not invent minor ones to fill the list. Report each kind of problem once, on the photo that shows it best.''';
+  }
+
+  static String _userInstruction(int count) =>
+      'Review ${count == 1 ? 'this photo' : 'these $count photos'} and return '
+      'your findings. photo_number is the number shown above the photo '
+      'where the problem is clearest.';
+
+  /// JSON schema the model's answer must follow (structured outputs).
+  static Map<String, Object?> get responseSchema => {
+    'type': 'object',
+    'additionalProperties': false,
+    'required': ['shows_home_exterior', 'findings'],
+    'properties': {
+      'shows_home_exterior': {'type': 'boolean'},
+      'findings': {
+        'type': 'array',
+        'items': {
+          'type': 'object',
+          'additionalProperties': false,
+          'required': [
+            'title',
+            'severity',
+            'photo_number',
+            'location',
+            'what_i_see',
+            'confidence',
+            'needs_closer_photo',
+            'cost_low',
+            'cost_high',
+          ],
+          'properties': {
+            'title': {'type': 'string', 'enum': findingCatalog.keys.toList()},
+            'severity': {'type': 'string', 'enum': severities},
+            'photo_number': {'type': 'integer'},
+            'location': {
+              'type': 'string',
+              'description':
+                  'Where on the house, e.g. "Front roof slope, left of the chimney".',
+            },
+            'what_i_see': {
+              'type': 'string',
+              'description':
+                  'One or two plain sentences for the homeowner on what is visible and why it matters.',
+            },
+            'confidence': {'type': 'integer'},
+            'needs_closer_photo': {'type': 'boolean'},
+            'cost_low': {'type': 'integer'},
+            'cost_high': {'type': 'integer'},
+          },
+        },
+      },
+    },
+  };
+
+  /// Turns the API's JSON reply into an [AnalysisReport].
+  ///
+  /// Throws [AiPhotoReviewException] on a refusal, a cut-off answer or JSON
+  /// that does not match the schema.
+  AnalysisReport parseResponse(
+    String responseBody, {
+    required List<CapturePhoto> photos,
+    required int photoCount,
+  }) {
+    final Map<String, dynamic> message;
+    try {
+      message = jsonDecode(responseBody) as Map<String, dynamic>;
+    } catch (_) {
+      throw const AiPhotoReviewException(
+        'AI photo review sent unreadable data',
+      );
+    }
+    final stop = message['stop_reason'];
+    if (stop == 'refusal') {
+      throw const AiPhotoReviewException('AI photo review declined the photos');
+    }
+    if (stop == 'max_tokens') {
+      throw const AiPhotoReviewException('AI photo review answer was cut off');
+    }
+    final blocks = (message['content'] as List?) ?? const [];
+    final text = blocks
+        .whereType<Map>()
+        .where((b) => b['type'] == 'text')
+        .map((b) => b['text'] as String? ?? '')
+        .join();
+
+    final Map<String, dynamic> answer;
+    try {
+      answer = jsonDecode(text) as Map<String, dynamic>;
+    } catch (_) {
+      throw const AiPhotoReviewException('AI photo review answer was not JSON');
+    }
+
+    final usedModel = (message['model'] as String?) ?? model;
+    final source = 'AI photo review · Claude ($usedModel)';
+
+    if (answer['shows_home_exterior'] == false) {
+      return AnalysisReport(
+        overallScore: 88,
+        conditionLabel:
+            'Insufficient exterior evidence — photos may not show a home exterior (screening)',
+        issues: const [],
+        estimatedRepairRange: 'TBD — no exterior findings',
+        analysisSource: source,
+        photoCount: photoCount,
+      );
+    }
+
+    final raw = (answer['findings'] as List?) ?? const [];
+    final byTitle = <String, AnalysisIssue>{};
+    for (final item in raw.whereType<Map>()) {
+      final issue = _toIssue(item, photos, photoCount);
+      if (issue == null) continue;
+      final existing = byTitle[issue.title];
+      if (existing == null ||
+          _rank(issue.severity) > _rank(existing.severity) ||
+          (_rank(issue.severity) == _rank(existing.severity) &&
+              issue.confidence > existing.confidence)) {
+        byTitle[issue.title] = issue;
+      }
+    }
+    return buildReport(byTitle.values.toList(), photoCount, source);
+  }
+
+  AnalysisIssue? _toIssue(Map item, List<CapturePhoto> photos, int photoCount) {
+    final title = item['title'];
+    if (title is! String || !findingCatalog.containsKey(title)) return null;
+    var severity = item['severity'];
+    if (severity is! String || !severities.contains(severity)) {
+      severity = 'Low';
+    }
+    final number = _int(item['photo_number']);
+    final index = (number >= 1 && number <= photoCount) ? number - 1 : null;
+    final label = index != null && index < photos.length
+        ? photos[index].label
+        : '';
+    final limited = title == 'Limited Visibility — Closer Photo Needed';
+    final needsCloser = item['needs_closer_photo'] == true || limited;
+    var confidence = _int(item['confidence']).clamp(30, 95);
+    if (needsCloser) confidence = min(confidence, 64);
+
+    final low = max(0, _int(item['cost_low']));
+    final high = max(low, _int(item['cost_high']));
+    final cost = high <= 0 ? 'TBD' : '\$${_fmt(low)} – \$${_fmt(high)}';
+
+    final location = (item['location'] as String? ?? '').trim();
+    final insight = (item['what_i_see'] as String? ?? '').trim();
+    return AnalysisIssue(
+      title: title,
+      location: location.isEmpty
+          ? (label.isEmpty ? 'Exterior' : label)
+          : location,
+      severity: severity,
+      cost: cost,
+      confidence: confidence,
+      insight: insight.isEmpty ? findingCatalog[title]! : insight,
+      photoIndex: index,
+      sourcePhotoLabel: label,
+      needsCloserPhoto: needsCloser,
+    );
+  }
+
+  /// Score and summary line from the findings, on the same scale and with
+  /// the same wording style as the on-device check.
+  static AnalysisReport buildReport(
+    List<AnalysisIssue> issues,
+    int photoCount,
+    String source,
+  ) {
+    final ordered = [...issues]
+      ..sort((a, b) {
+        final s = _rank(b.severity) - _rank(a.severity);
+        if (s != 0) return s;
+        return b.confidence.compareTo(a.confidence);
+      });
+
+    var score = 97.0;
+    final seen = <String, int>{};
+    for (final issue in ordered) {
+      final conf = (issue.confidence / 100).clamp(0.5, 1.0);
+      final base = switch (issue.severity) {
+        'High' => 12.5 + conf * 6.5,
+        'Medium' => 5.6 + conf * 3.2,
+        _ => 1.4 + conf * 1.5,
+      };
+      final n = seen[issue.severity] = (seen[issue.severity] ?? 0) + 1;
+      final diminish = switch (n) {
+        1 => 1.0,
+        2 => 0.76,
+        3 => 0.6,
+        _ => 0.48,
+      };
+      score -= base * diminish * (issue.needsCloserPhoto ? 0.5 : 1.0);
+    }
+    final high = seen['High'] ?? 0;
+    final medium = seen['Medium'] ?? 0;
+    if (high >= 2) {
+      score = min(score, 60);
+    } else if (high == 1) {
+      score = min(score, 76);
+    } else if (medium >= 3) {
+      score = min(score, 79);
+    }
+    final overall = score.round().clamp(34, 98);
+
+    final top = ordered.isEmpty ? '' : ordered.first.storyTitle;
+    final onlyLimited =
+        ordered.isNotEmpty && ordered.every((i) => i.needsCloserPhoto);
+    final String label;
+    if (ordered.isEmpty) {
+      label = photoCount == 1
+          ? 'Good — No elevated defects from this single angle (screening)'
+          : 'Excellent — Photos suggest a strong exterior (screening)';
+    } else if (onlyLimited) {
+      label =
+          'Limited visibility — retake in better light for a confident screening';
+    } else if (high == 0 && medium == 0) {
+      label = 'Good — Solid screening result with minor notes';
+    } else if (high == 0 && medium == 1) {
+      label = 'Good — Solid screening; note on $top';
+    } else if (high == 0) {
+      label = 'Stable — Plan work on $top and related items (screening)';
+    } else if (high == 1) {
+      label = 'Attention needed — Prioritize $top (screening)';
+    } else {
+      label = 'Poor — Multiple high-priority items led by $top';
+    }
+
+    return AnalysisReport(
+      overallScore: overall,
+      conditionLabel: label,
+      issues: ordered,
+      estimatedRepairRange: _repairRange(ordered),
+      analysisSource: source,
+      photoCount: photoCount,
+    );
+  }
+
+  static String _repairRange(List<AnalysisIssue> issues) {
+    if (issues.isEmpty) return '\$0';
+    var low = 0;
+    var high = 0;
+    for (final issue in issues) {
+      if (issue.needsCloserPhoto) continue;
+      final m = RegExp(
+        r'\$([0-9,]+)\s*[–-]\s*\$([0-9,]+)',
+      ).firstMatch(issue.cost);
+      if (m == null) continue;
+      low += int.parse(m.group(1)!.replaceAll(',', ''));
+      high += int.parse(m.group(2)!.replaceAll(',', ''));
+    }
+    if (high == 0) return 'TBD — confirm scope on-site';
+    return '\$${_fmt(low)} – \$${_fmt(high)}';
+  }
+
+  static int _rank(String severity) => switch (severity) {
+    'High' => 3,
+    'Medium' => 2,
+    _ => 1,
+  };
+
+  static int _int(Object? v) => switch (v) {
+    int i => i,
+    double d => d.round(),
+    String s => int.tryParse(s) ?? 0,
+    _ => 0,
+  };
+
+  static String _fmt(int n) {
+    final s = n.toString();
+    final buf = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 == 0) buf.write(',');
+      buf.write(s[i]);
+    }
+    return buf.toString();
+  }
+
+  /// Image type from the file's first bytes (the API needs it stated).
+  static String mediaTypeOf(Uint8List b) {
+    if (b.length >= 8 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E) {
+      return 'image/png';
+    }
+    if (b.length >= 3 && b[0] == 0xFF && b[1] == 0xD8) return 'image/jpeg';
+    if (b.length >= 6 && b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46) {
+      return 'image/gif';
+    }
+    if (b.length >= 12 &&
+        b[0] == 0x52 &&
+        b[1] == 0x49 &&
+        b[8] == 0x57 &&
+        b[9] == 0x45) {
+      return 'image/webp';
+    }
+    return 'image/jpeg';
+  }
+
+  static Future<Uint8List> _defaultPrepare(Uint8List bytes) async {
+    try {
+      final out = await ImageCodecUtil.compressForStorage(
+        bytes,
+        maxSide: maxImageSide,
+        maxBytes: maxImageBytes,
+      );
+      return out.isEmpty ? bytes : out;
+    } catch (_) {
+      return bytes;
+    }
+  }
+
+  static String _clean(String raw) {
+    var k = raw.trim();
+    if ((k.startsWith('"') && k.endsWith('"') && k.length >= 2) ||
+        (k.startsWith("'") && k.endsWith("'") && k.length >= 2)) {
+      k = k.substring(1, k.length - 1).trim();
+    }
+    final lower = k.toLowerCase();
+    if (lower.startsWith('your_') ||
+        lower.contains('replace_me') ||
+        lower == 'null' ||
+        lower == 'none') {
+      return '';
+    }
+    return k;
+  }
+}
+
+class AiPhotoReviewException implements Exception {
+  const AiPhotoReviewException(this.message);
+  final String message;
+  @override
+  String toString() => 'AiPhotoReviewException: $message';
+}

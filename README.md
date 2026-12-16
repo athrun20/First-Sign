@@ -78,6 +78,23 @@ cd ..
 
 Full steps, manual `keytool`, and safety checklist: [`android/PLAY_STORE_SIGNING.md`](android/PLAY_STORE_SIGNING.md). Template: [`android/key.properties.example`](android/key.properties.example).
 
+### Recommended: AI photo review (Claude)
+
+Full setup: **[`docs/AI_PHOTO_REVIEW_SETUP.md`](docs/AI_PHOTO_REVIEW_SETUP.md)**.
+
+The on-device check reads pixel statistics and photo labels, so it misses problems a person would see (a clogged gutter) and can report problems that aren't there. The AI photo review sends each photo to Claude, which looks at it and picks findings from the same list of titles the app already uses for contractor routing, retakes and the house map.
+
+```powershell
+# Testing on your own device: paste a Claude API key into formspree.env.json
+#    "ANTHROPIC_API_KEY": "sk-ant-..."
+flutter run --dart-define-from-file=formspree.env.json
+
+# Store release: point the app at your own review server, which holds the key
+#    "AI_PHOTO_REVIEW_URL": "https://your-server.example/review"
+```
+
+When neither is set, or the review can't be reached, the app uses Google Cloud Vision (if configured) and then the on-device check, as before.
+
 ### Optional: Google Cloud Vision (primary when configured)
 
 Full setup: **[`docs/VISION_API_SETUP.md`](docs/VISION_API_SETUP.md)**.

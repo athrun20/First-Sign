@@ -218,6 +218,7 @@ class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
             _AnalysisLoadingOverlay(
               photoCount: count,
               usingVision: ExteriorAnalysisService().hasVisionKey,
+              usingAi: ExteriorAnalysisService().hasAiPhotoReview,
               quickScan: quick,
               areaLabel: shot?.label,
             ),
@@ -414,12 +415,14 @@ class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
 class _AnalysisLoadingOverlay extends StatefulWidget {
   final int photoCount;
   final bool usingVision;
+  final bool usingAi;
   final bool quickScan;
   final String? areaLabel;
 
   const _AnalysisLoadingOverlay({
     required this.photoCount,
     required this.usingVision,
+    this.usingAi = false,
     this.quickScan = false,
     this.areaLabel,
   });
@@ -446,7 +449,9 @@ class _AnalysisLoadingOverlayState extends State<_AnalysisLoadingOverlay>
         area.isEmpty
             ? 'Preparing your photo'
             : 'Preparing ${area.toLowerCase()} photo',
-        widget.usingVision
+        widget.usingAi
+            ? 'AI is reviewing your photo'
+            : widget.usingVision
             ? 'Reading visual cues'
             : 'Running on-device image analysis',
         'Mapping findings with single-angle care',
@@ -455,7 +460,9 @@ class _AnalysisLoadingOverlayState extends State<_AnalysisLoadingOverlay>
     } else {
       _steps = [
         'Preparing ${widget.photoCount} photo${widget.photoCount == 1 ? '' : 's'}',
-        widget.usingVision
+        widget.usingAi
+            ? 'AI is reviewing your photos'
+            : widget.usingVision
             ? 'Sending to Google Cloud Vision'
             : 'Running on-device image analysis',
         'Mapping defects & severity',

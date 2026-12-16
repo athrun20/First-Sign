@@ -1,0 +1,292 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:pillar_ai/models/capture_models.dart';
+import 'package:pillar_ai/services/ai_photo_review_service.dart';
+import 'package:pillar_ai/services/contractor_matching.dart';
+import 'package:pillar_ai/services/exterior_analysis_service.dart';
+
+Future<Uint8List> _flatPng() async {
+  const w = 320;
+  const h = 240;
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(
+    recorder,
+    const ui.Rect.fromLTWH(0, 0, w * 1.0, h * 1.0),
+  );
+  canvas.drawRect(
+    const ui.Rect.fromLTWH(0, 0, w * 1.0, h * 1.0),
+    ui.Paint()..color = const ui.Color(0xFF8A8A8A),
+  );
+  final image = await recorder.endRecording().toImage(w, h);
+  final bd = await image.toByteData(format: ui.ImageByteFormat.png);
+  return bd!.buffer.asUint8List();
+}
+
+// A JPEG header is enough for request tests: images aren't decoded there.
+final _jpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
+
+CapturePhoto _photo(Uint8List bytes, String label, int i) => CapturePhoto(
+  file: XFile.fromData(bytes, name: 'IMG_$i.jpg', mimeType: 'image/jpeg'),
+  label: label,
+  index: i,
+);
+
+/// The API sends UTF-8 (titles hold an em dash), so build replies as bytes.
+http.Response _ok(String body, [int status = 200]) => http.Response.bytes(
+  utf8.encode(body),
+  status,
+  headers: {'content-type': 'application/json; charset=utf-8'},
+);
+
+String _apiReply(Map<String, Object?> answer, {String stop = 'end_turn'}) =>
+    jsonEncode({
+      'id': 'msg_test',
+      'type': 'message',
+      'role': 'assistant',
+      'model': 'claude-opus-5-5',
+      'stop_reason': stop,
+      'content': [
+        {'type': 'thinking', 'thinking': '', 'signature': 'x'},
+        {'type': 'text', 'text': jsonEncode(answer)},
+      ],
+    });
+
+Map<String, Object?> _finding(
+  String title,
+  String severity, {
+  int photo = 1,
+  int confidence = 85,
+  bool closer = false,
+  int low = 400,
+  int high = 1200,
+}) => {
+  'title': title,
+  'severity': severity,
+  'photo_number': photo,
+  'location': 'Front gutter run',
+  'what_i_see': 'Leaves fill the gutter and water spills over the edge.',
+  'confidence': confidence,
+  'needs_closer_photo': closer,
+  'cost_low': low,
+  'cost_high': high,
+};
+
+AiPhotoReviewService _service(
+  MockClient client, {
+  String apiKey = 'sk-ant-test',
+  String proxyUrl = '',
+}) => AiPhotoReviewService(
+  apiKey: apiKey,
+  proxyUrl: proxyUrl,
+  client: client,
+  prepareImage: (b) async => b,
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('off unless a key or review server is configured', () {
+    final svc = AiPhotoReviewService(apiKey: '', proxyUrl: '');
+    expect(svc.isConfigured, isFalse);
+    expect(AiPhotoReviewService(apiKey: 'your_key_here').isConfigured, isFalse);
+    expect(ExteriorAnalysisService().hasAiPhotoReview, isFalse);
+    final forced = ExteriorAnalysisService(
+      forceLocalOnly: true,
+      aiPhotoReview: AiPhotoReviewService(apiKey: 'sk-ant-test'),
+    );
+    expect(forced.hasAiPhotoReview, isFalse);
+  });
+
+  test(
+    'sends every photo with its label, the key and the answer schema',
+    () async {
+      late http.Request sent;
+      final client = MockClient((req) async {
+        sent = req;
+        return _ok(_apiReply({'shows_home_exterior': true, 'findings': []}));
+      });
+      final photos = [
+        _photo(_jpeg, 'Front of home', 0),
+        _photo(_jpeg, 'Roof & eaves', 1),
+      ];
+      await _service(client).review([_jpeg, _jpeg], photos);
+
+      expect(sent.url.toString(), AiPhotoReviewService.apiUrl);
+      expect(sent.headers['x-api-key'], 'sk-ant-test');
+      expect(sent.headers['anthropic-version'], isNotEmpty);
+      final body = jsonDecode(sent.body) as Map<String, dynamic>;
+      expect(body['model'], 'claude-opus-5-5');
+      final content = (body['messages'] as List).first['content'] as List;
+      final images = content.where((c) => c['type'] == 'image').toList();
+      expect(images, hasLength(2));
+      expect(images.first['source']['media_type'], 'image/jpeg');
+      final texts = content
+          .where((c) => c['type'] == 'text')
+          .map((c) => c['text'])
+          .join(' ');
+      expect(texts, contains('Front of home'));
+      expect(texts, contains('Roof & eaves'));
+      final schema = body['output_config']['format']['schema'] as Map;
+      final titleEnum =
+          schema['properties']['findings']['items']['properties']['title']['enum'];
+      expect(titleEnum, contains('Possible Gutter Overflow'));
+      // The prompt tells the model a label is not evidence of damage.
+      expect(body['system'], contains('not evidence'));
+    },
+  );
+
+  test('a review server gets the photos without any key in the app', () async {
+    late http.Request sent;
+    final client = MockClient((req) async {
+      sent = req;
+      return _ok(_apiReply({'shows_home_exterior': true, 'findings': []}));
+    });
+    await _service(
+      client,
+      apiKey: '',
+      proxyUrl: 'https://example.test/review',
+    ).review([_jpeg], [_photo(_jpeg, 'Front of home', 0)]);
+    expect(sent.url.toString(), 'https://example.test/review');
+    expect(sent.headers.containsKey('x-api-key'), isFalse);
+  });
+
+  test('findings map to the titles the app routes on', () async {
+    final client = MockClient(
+      (_) async => _ok(
+        _apiReply({
+          'shows_home_exterior': true,
+          'findings': [
+            _finding('Possible Gutter Overflow', 'Medium', photo: 2),
+            // Same title twice: keep the more serious one.
+            _finding('Possible Gutter Overflow', 'High', photo: 2),
+            // Not a title the app knows: dropped.
+            _finding('Alien Invasion', 'High'),
+            _finding(
+              'Limited Visibility — Closer Photo Needed',
+              'Low',
+              confidence: 90,
+              low: 0,
+              high: 0,
+            ),
+          ],
+        }),
+      ),
+    );
+    final photos = [
+      _photo(_jpeg, 'Front of home', 0),
+      _photo(_jpeg, 'Roof & eaves', 1),
+    ];
+    final report = await _service(client).review([_jpeg, _jpeg], photos);
+
+    expect(report.issues.map((i) => i.title), [
+      'Possible Gutter Overflow',
+      'Limited Visibility — Closer Photo Needed',
+    ]);
+    final gutter = report.issues.first;
+    expect(gutter.severity, 'High');
+    expect(gutter.photoIndex, 1);
+    expect(gutter.sourcePhotoLabel, 'Roof & eaves');
+    expect(gutter.cost, '\$400 – \$1,200');
+    expect(ContractorMatching.tradeFromFinding(gutter), isNotNull);
+    final limited = report.issues.last;
+    expect(limited.needsCloserPhoto, isTrue);
+    expect(limited.confidence, lessThan(65));
+    expect(limited.cost, 'TBD');
+    expect(report.overallScore, lessThanOrEqualTo(76));
+    expect(report.estimatedRepairRange, '\$400 – \$1,200');
+    expect(report.analysisSource, contains('Claude'));
+  });
+
+  test('a healthy house with no findings scores high', () async {
+    final client = MockClient(
+      (_) async =>
+          _ok(_apiReply({'shows_home_exterior': true, 'findings': []})),
+    );
+    final report = await _service(client).review(
+      [_jpeg, _jpeg],
+      [_photo(_jpeg, 'Front of home', 0), _photo(_jpeg, 'Left side', 1)],
+    );
+    expect(report.issues, isEmpty);
+    expect(report.overallScore, greaterThanOrEqualTo(95));
+  });
+
+  test('photos that are not a house are reported as such', () async {
+    final client = MockClient(
+      (_) async =>
+          _ok(_apiReply({'shows_home_exterior': false, 'findings': []})),
+    );
+    final report = await _service(
+      client,
+    ).review([_jpeg], [_photo(_jpeg, 'Front of home', 0)]);
+    expect(report.conditionLabel, contains('Insufficient exterior evidence'));
+    expect(report.issues, isEmpty);
+  });
+
+  test('asks again without fallbacks if the account rejects them', () async {
+    var calls = 0;
+    final bodies = <Map<String, dynamic>>[];
+    final client = MockClient((req) async {
+      calls++;
+      bodies.add(jsonDecode(req.body) as Map<String, dynamic>);
+      if (calls == 1) {
+        return http.Response(
+          '{"error":{"message":"fallbacks not allowed"}}',
+          400,
+        );
+      }
+      return _ok(_apiReply({'shows_home_exterior': true, 'findings': []}));
+    });
+    await _service(client).review([_jpeg], [_photo(_jpeg, 'Front of home', 0)]);
+    expect(calls, 2);
+    expect(bodies.first.containsKey('fallbacks'), isTrue);
+    expect(bodies.last.containsKey('fallbacks'), isFalse);
+  });
+
+  test('refusals, cut-off answers and errors throw', () async {
+    for (final reply in [
+      _ok(_apiReply({}, stop: 'refusal')),
+      _ok(_apiReply({}, stop: 'max_tokens')),
+      http.Response('{"error":{"message":"overloaded"}}', 529),
+      http.Response('not json', 200),
+    ]) {
+      final svc = _service(MockClient((_) async => reply));
+      await expectLater(
+        svc.review([_jpeg], [_photo(_jpeg, 'Front of home', 0)]),
+        throwsA(isA<AiPhotoReviewException>()),
+      );
+    }
+  });
+
+  test('the scan still works on-device when the AI review fails', () async {
+    final png = await _flatPng();
+    final svc = ExteriorAnalysisService(
+      localAnalysisDelay: Duration.zero,
+      aiPhotoReview: AiPhotoReviewService(
+        apiKey: 'sk-ant-test',
+        client: MockClient((_) async => http.Response('down', 503)),
+        prepareImage: (b) async => b,
+      ),
+    );
+    expect(svc.hasAiPhotoReview, isTrue);
+    final report = await svc
+        .analyzeImageBytes(
+          [png],
+          capturePhotos: [
+            CapturePhoto(
+              file: XFile.fromData(png, name: 'a.png', mimeType: 'image/png'),
+              label: 'Front of home',
+              index: 0,
+            ),
+          ],
+        )
+        .timeout(const Duration(seconds: 30));
+    expect(report.analysisSource, isNot(contains('Claude')));
+    expect(report.photoCount, 1);
+  });
+}

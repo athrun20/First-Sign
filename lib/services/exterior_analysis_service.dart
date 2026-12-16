@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../models/analysis_models.dart';
 import '../models/capture_models.dart';
+import 'ai_photo_review_service.dart';
 import 'analysis_feature_snapshot.dart';
 import 'finding_retake_service.dart';
 
@@ -37,10 +38,18 @@ class ExteriorAnalysisService {
     http.Client? client,
     this.localAnalysisDelay = const Duration(milliseconds: 650),
     this.forceLocalOnly = false,
-  }) : visionApiKey = resolveVisionApiKey(visionApiKey) {
+    AiPhotoReviewService? aiPhotoReview,
+  }) : visionApiKey = resolveVisionApiKey(visionApiKey),
+       aiPhotoReview = aiPhotoReview ?? AiPhotoReviewService(client: client) {
     // Lazy HTTP client: avoid constructing Client outside a test binding zone.
     _httpClient = client;
   }
+
+  /// Claude photo review. Used first when a key or review server is
+  /// configured (see docs/AI_PHOTO_REVIEW_SETUP.md).
+  final AiPhotoReviewService aiPhotoReview;
+
+  bool get hasAiPhotoReview => !forceLocalOnly && aiPhotoReview.isConfigured;
 
   final String visionApiKey;
   http.Client? _httpClient;
@@ -1467,7 +1476,17 @@ class ExteriorAnalysisService {
               ),
           ];
 
-    // Primary path: real Google Cloud Vision when a key is configured.
+    // Primary path: an AI model that looks at the photos, when configured.
+    // Any failure falls through to Vision or the on-device check below.
+    if (hasAiPhotoReview) {
+      try {
+        return await aiPhotoReview.review(imageBytes, photos);
+      } catch (_) {
+        // Keep the scan working offline or when the service is down.
+      }
+    }
+
+    // Next: Google Cloud Vision labels when a key is configured.
     if (hasVisionKey) {
       try {
         return await _analyzeWithGoogleVision(imageBytes, photos);
