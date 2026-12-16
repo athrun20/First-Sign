@@ -45,7 +45,7 @@ class ExteriorAnalysisService {
     _httpClient = client;
   }
 
-  /// Claude photo review. Used first when a key or review server is
+  /// AI photo review (Claude or Gemini). Used first when a key or review server is
   /// configured (see docs/AI_PHOTO_REVIEW_SETUP.md).
   final AiPhotoReviewService aiPhotoReview;
 

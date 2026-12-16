@@ -1,29 +1,44 @@
 # AI photo review setup
 
-First Sign can send a scan's photos to Claude, Anthropic's AI model, which looks at each photo and reports what it sees. This replaces the on-device check, which reads pixel statistics and photo labels and often gets the finding wrong.
+First Sign can send a scan's photos to an AI model that looks at each photo and reports what it sees. This replaces the on-device check, which reads pixel statistics and photo labels and often gets the finding wrong.
 
-Nothing is turned on until you configure it. No key is stored in the code.
+Two services are supported. Nothing is turned on until you configure one, and no key is stored in the code.
 
-## What it costs
+| | Gemini free tier (Google) | Claude (Anthropic) |
+| --- | --- | --- |
+| Cost | Free, within Google's daily limits | About 10 to 20 cents per 6-photo scan |
+| Card needed | No | Yes |
+| Your customers' photos | Google may use them to improve its products, and its staff may read them | Not used for training |
+| Customers in Europe, the UK or Switzerland | Not allowed on the free tier | Allowed |
+| Default model | `gemini-3.5-flash` | `claude-opus-5-5` |
 
-You pay Anthropic per scan, based on how much the model reads and writes. With the default model (`claude-opus-5-5`, $4 per million input tokens and $20 per million output tokens), a typical 6-photo scan reads about 15,000 tokens of images and writes a few thousand tokens, which comes to roughly 10 to 20 cents. A one-photo Quick Scan costs a few cents. Check current prices at https://www.anthropic.com/pricing before you launch.
+A good path: start on the Gemini free tier while you test and have a handful of users, then move to a paid service (Gemini's paid tier or Claude) before you have many customers, so their home photos stay private. Switching is a settings change, not a code change.
 
-To spend less, set `AI_PHOTO_REVIEW_MODEL` to a smaller model such as `claude-sonnet-5-5`. Test it on your own photos first, because a smaller model may miss more.
+## Option A: Gemini free tier
 
-## 1. Get an API key
+### Get a free key
 
-1. Create an account in the Claude Console at https://platform.claude.com.
-2. Add a payment method and, if you like, a monthly spend limit.
-3. Create an API key under **API keys**. It starts with `sk-ant-`.
+1. Sign in at Google AI Studio, https://aistudio.google.com, with a Google account. You must be 18 or older.
+2. Choose **Get API key**, then **Create API key**. It starts with `AIza`.
+3. You don't need to add billing to use the free tier. Your daily limit is shown in AI Studio under rate limits. Google doesn't publish a fixed number; other developers report around 1,500 requests a day for Flash models. Each scan is one request.
 
-Keep the key private. Anyone who has it can spend money on your account.
+### What the free tier means for your customers
 
-## 2. Try it on your own device
+Google's terms for the free tier (https://ai.google.dev/gemini-api/terms) say:
+
+- Google uses what you send to improve its products and AI.
+- People at Google may read and label the photos, after they're separated from your account.
+- You shouldn't send sensitive, confidential or personal information.
+- You may not use the free tier for an app that serves people in the European Economic Area, Switzerland or the UK.
+
+Home photos can show a house number, a car's license plate or people. Tell customers in your privacy policy that photos are sent to Google for review, and ask them to keep people and house numbers out of frame. Turning on billing for the same Google key moves you to the paid tier, where Google doesn't use the data this way.
+
+### Try it
 
 Paste the key into your local `formspree.env.json` (it is gitignored, so it is not committed):
 
 ```json
-"ANTHROPIC_API_KEY": "sk-ant-..."
+"GEMINI_API_KEY": "AIza..."
 ```
 
 Then run as usual:
@@ -32,39 +47,51 @@ Then run as usual:
 flutter run -d windows --dart-define-from-file=formspree.env.json
 ```
 
-The loading screen says "AI is reviewing your photos" and the report's source line says "AI photo review · Claude".
+The loading screen says "AI is reviewing your photos" and the report's source line says "AI photo review · Gemini".
 
-## 3. Before you publish: use a review server
+## Option B: Claude
 
-A key built into an app can be pulled out of the installed app by anyone who downloads it. For a store release, put the key on a small server you control and point the app at it instead:
+You pay Anthropic per scan. With the default model (`claude-opus-5-5`, $4 per million input tokens and $20 per million output tokens), a typical 6-photo scan comes to roughly 10 to 20 cents, and a one-photo Quick Scan a few cents. Check current prices at https://www.anthropic.com/pricing.
+
+1. Create an account in the Claude Console at https://platform.claude.com.
+2. Add a payment method and, if you like, a monthly spend limit.
+3. Create an API key under **API keys**. It starts with `sk-ant-`.
+4. Paste it into `formspree.env.json` as `"ANTHROPIC_API_KEY": "sk-ant-..."` and run as above.
+
+If both keys are set, Claude is used unless you set `"AI_PHOTO_REVIEW_PROVIDER": "gemini"`.
+
+## Before you publish: use a review server
+
+A key built into an app can be pulled out of the installed app by anyone who downloads it, and they could then use up your free quota or spend money on your account. For a store release, put the key on a small server you control and point the app at it instead:
 
 ```json
 "ANTHROPIC_API_KEY": "",
-"AI_PHOTO_REVIEW_URL": "https://your-server.example/review"
+"GEMINI_API_KEY": "",
+"AI_PHOTO_REVIEW_URL": "https://your-server.example/review",
+"AI_PHOTO_REVIEW_PROVIDER": "gemini"
 ```
 
-When `AI_PHOTO_REVIEW_URL` is set, the app sends the same request body to that address and sends no key. The server only has to add three headers and pass the request on to `https://api.anthropic.com/v1/messages`:
+When `AI_PHOTO_REVIEW_URL` is set, the app sends the same request body to that address and sends no key. The server adds the key and passes the request on, then returns the response unchanged:
 
-```
-x-api-key: <your key, kept on the server>
-anthropic-version: 2026-10-21
-anthropic-beta: server-side-fallback-2026-07-01
-```
+- **Gemini:** POST to `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent` with the header `x-goog-api-key: <your key>`.
+- **Claude:** POST to `https://api.anthropic.com/v1/messages` with the headers `x-api-key: <your key>`, `anthropic-version: 2026-10-21` and `anthropic-beta: server-side-fallback-2026-07-01`.
 
-and return the response unchanged. Any small serverless function works (for example a Cloudflare Worker, Vercel or Firebase function). It is a good place to add a per-user or per-day limit so nobody can run up your bill.
+Cloudflare Workers' free plan is enough to host this. It is also a good place to add a per-user or per-day limit so nobody can use up your quota or run up a bill.
 
 ## How it fits the app
 
 - The model must pick each finding's title from the list the app already understands, so contractor routing, retake tips and the house map keep working.
 - It is told that a photo's label ("Roof & eaves") is not evidence of damage, to report only what it can see, and to ask for a closer photo instead of guessing.
-- If the review fails for any reason (no internet, an error, a declined request), the scan falls back to Google Cloud Vision if configured, then to the on-device check, so the app never stops working.
+- If the review fails for any reason (no internet, a daily limit reached, an error, a declined request), the scan falls back to Google Cloud Vision if configured, then to the on-device check, so the app never stops working.
 
 ## Settings
 
 | Name | What it does |
 | --- | --- |
+| `GEMINI_API_KEY` | Calls Gemini directly from the app. For testing only. |
 | `ANTHROPIC_API_KEY` | Calls Claude directly from the app. For testing only. |
-| `AI_PHOTO_REVIEW_URL` | Your review server. Used instead of the key when set. |
-| `AI_PHOTO_REVIEW_MODEL` | Optional. Defaults to `claude-opus-5-5`. |
+| `AI_PHOTO_REVIEW_PROVIDER` | Optional: `gemini` or `claude`. Needed with a review server; otherwise picked from the key you set. |
+| `AI_PHOTO_REVIEW_URL` | Your review server. Used instead of a key when set. |
+| `AI_PHOTO_REVIEW_MODEL` | Optional. Defaults to `gemini-3.5-flash` or `claude-opus-5-5`. |
 
 The code is in `lib/services/ai_photo_review_service.dart`, and its tests are in `test/ai_photo_review_service_test.dart`.

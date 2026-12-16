@@ -8,20 +8,34 @@ import '../models/analysis_models.dart';
 import '../models/capture_models.dart';
 import 'image_codec_util.dart';
 
-/// Reviews exterior photos with Claude, a vision model that actually looks at
-/// each photo, instead of hand-tuned pixel statistics.
+/// Which AI model service reviews the photos.
+enum AiPhotoProvider {
+  /// Anthropic's Claude (paid per scan; photos are not used for training).
+  claude,
+
+  /// Google's Gemini. Has a free tier, but Google may use free-tier photos to
+  /// improve its products and staff may read them.
+  gemini,
+}
+
+/// Reviews exterior photos with an AI model that actually looks at each
+/// photo, instead of hand-tuned pixel statistics.
 ///
 /// The review is turned on by configuration only. Nothing is hardcoded:
 ///
 /// ```bash
-/// # Development: call the Claude API straight from the app.
+/// # Claude, called straight from the app (testing):
 /// flutter run --dart-define=ANTHROPIC_API_KEY=sk-ant-...
 ///
+/// # Gemini free tier, called straight from the app (testing):
+/// flutter run --dart-define=GEMINI_API_KEY=AIza...
+///
 /// # Release: send photos to your own small server, which holds the key.
-/// flutter run --dart-define=AI_PHOTO_REVIEW_URL=https://your-server/review
+/// flutter run --dart-define=AI_PHOTO_REVIEW_URL=https://your-server/review \
+///   --dart-define=AI_PHOTO_REVIEW_PROVIDER=gemini
 /// ```
 ///
-/// Both values can also live in `formspree.env.json` and be passed with
+/// All values can also live in `formspree.env.json` and be passed with
 /// `--dart-define-from-file=formspree.env.json`. See docs/AI_PHOTO_REVIEW_SETUP.md.
 ///
 /// A key built into an app can be pulled out of it, so a store release should
@@ -29,6 +43,8 @@ import 'image_codec_util.dart';
 class AiPhotoReviewService {
   AiPhotoReviewService({
     String? apiKey,
+    String? geminiApiKey,
+    String? provider,
     String? proxyUrl,
     String? model,
     http.Client? client,
@@ -37,43 +53,77 @@ class AiPhotoReviewService {
   }) : apiKey = _clean(
          apiKey ?? const String.fromEnvironment('ANTHROPIC_API_KEY'),
        ),
+       geminiApiKey = _clean(
+         geminiApiKey ?? const String.fromEnvironment('GEMINI_API_KEY'),
+       ),
        proxyUrl = _clean(
          proxyUrl ?? const String.fromEnvironment('AI_PHOTO_REVIEW_URL'),
        ),
-       model =
-           _clean(
-             model ?? const String.fromEnvironment('AI_PHOTO_REVIEW_MODEL'),
-           ).isEmpty
-           ? defaultModel
-           : _clean(
-               model ?? const String.fromEnvironment('AI_PHOTO_REVIEW_MODEL'),
-             ),
+       _providerSetting = _clean(
+         provider ?? const String.fromEnvironment('AI_PHOTO_REVIEW_PROVIDER'),
+       ).toLowerCase(),
+       _modelSetting = _clean(
+         model ?? const String.fromEnvironment('AI_PHOTO_REVIEW_MODEL'),
+       ),
        _prepareImage = prepareImage ?? _defaultPrepare {
     _client = client;
   }
 
   static const String defaultModel = 'claude-opus-5-5';
+  static const String defaultGeminiModel = 'gemini-3.5-flash';
   static const String apiUrl = 'https://api.anthropic.com/v1/messages';
   static const String apiVersion = '2026-10-21';
+  static const String geminiApiBase =
+      'https://generativelanguage.googleapis.com/v1beta/models';
 
   /// Most photos sent in one review. Extra photos are left out.
   static const int maxPhotos = 8;
 
-  /// Long side the model reads at full detail; larger images are shrunk.
+  /// Long side the models read at full detail; larger images are shrunk.
+  /// The byte cap keeps 8 photos under both services' request size limits.
   static const int maxImageSide = 1568;
-  static const int maxImageBytes = 3500 * 1024;
+  static const int maxImageBytes = 1500 * 1024;
 
+  /// Claude API key (ANTHROPIC_API_KEY).
   final String apiKey;
+
+  /// Gemini API key from Google AI Studio (GEMINI_API_KEY).
+  final String geminiApiKey;
   final String proxyUrl;
-  final String model;
+  final String _providerSetting;
+  final String _modelSetting;
   final Duration timeout;
   http.Client? _client;
   final Future<Uint8List> Function(Uint8List bytes) _prepareImage;
 
   http.Client get _http => _client ??= http.Client();
 
-  /// True when a key or a review server is configured.
-  bool get isConfigured => apiKey.isNotEmpty || proxyUrl.isNotEmpty;
+  /// The service in use: the AI_PHOTO_REVIEW_PROVIDER setting when given,
+  /// otherwise whichever key is set (Claude first).
+  AiPhotoProvider get provider {
+    if (_providerSetting == 'gemini' || _providerSetting == 'google') {
+      return AiPhotoProvider.gemini;
+    }
+    if (_providerSetting == 'claude' || _providerSetting == 'anthropic') {
+      return AiPhotoProvider.claude;
+    }
+    if (apiKey.isEmpty && geminiApiKey.isNotEmpty) {
+      return AiPhotoProvider.gemini;
+    }
+    return AiPhotoProvider.claude;
+  }
+
+  String get model => _modelSetting.isNotEmpty
+      ? _modelSetting
+      : provider == AiPhotoProvider.gemini
+      ? defaultGeminiModel
+      : defaultModel;
+
+  String get _keyForProvider =>
+      provider == AiPhotoProvider.gemini ? geminiApiKey : apiKey;
+
+  /// True when a key or a review server is configured for [provider].
+  bool get isConfigured => proxyUrl.isNotEmpty || _keyForProvider.isNotEmpty;
 
   /// Titles the rest of the app understands (twin zones, retakes, contractor
   /// routing). The model may only pick from these.
@@ -151,31 +201,43 @@ class AiPhotoReviewService {
       throw const AiPhotoReviewException('No photos to review');
     }
 
-    final content = <Map<String, Object?>>[];
+    final images = <({String caption, String mediaType, String data})>[];
     for (var i = 0; i < count; i++) {
       final prepared = await _prepareImage(imageBytes[i]);
       final label = i < photos.length ? photos[i].label.trim() : '';
-      content.add({
-        'type': 'text',
-        'text': 'Photo ${i + 1}${label.isEmpty ? '' : ' (labeled "$label")'}:',
-      });
-      content.add({
-        'type': 'image',
-        'source': {
-          'type': 'base64',
-          'media_type': mediaTypeOf(prepared),
-          'data': base64Encode(prepared),
-        },
-      });
+      images.add((
+        caption: 'Photo ${i + 1}${label.isEmpty ? '' : ' (labeled "$label")'}:',
+        mediaType: mediaTypeOf(prepared),
+        data: base64Encode(prepared),
+      ));
     }
-    content.add({'type': 'text', 'text': _userInstruction(count)});
 
-    final body = buildRequestBody(content);
+    final gemini = provider == AiPhotoProvider.gemini;
+    final body = gemini
+        ? buildGeminiRequestBody(images, count)
+        : buildRequestBody([
+            for (final img in images) ...[
+              {'type': 'text', 'text': img.caption},
+              {
+                'type': 'image',
+                'source': {
+                  'type': 'base64',
+                  'media_type': img.mediaType,
+                  'data': img.data,
+                },
+              },
+            ],
+            {'type': 'text', 'text': _userInstruction(count)},
+          ]);
+
     final headers = <String, String>{'content-type': 'application/json'};
     final Uri uri;
     if (proxyUrl.isNotEmpty) {
       // The server adds the key; the app never holds it.
       uri = Uri.parse(proxyUrl);
+    } else if (gemini) {
+      uri = Uri.parse('$geminiApiBase/$model:generateContent');
+      headers['x-goog-api-key'] = geminiApiKey;
     } else {
       uri = Uri.parse(apiUrl);
       headers['x-api-key'] = apiKey;
@@ -197,7 +259,8 @@ class AiPhotoReviewService {
     }
 
     var response = await send(body);
-    if (response.statusCode == 400 &&
+    if (!gemini &&
+        response.statusCode == 400 &&
         response.body.toLowerCase().contains('fallback')) {
       // An account or server that doesn't take refusal fallbacks: ask again
       // without them rather than giving up on the AI review.
@@ -218,7 +281,7 @@ class AiPhotoReviewService {
     );
   }
 
-  /// The Messages API request body (without images' surrounding transport).
+  /// The Claude Messages API request body.
   Map<String, Object?> buildRequestBody(List<Map<String, Object?>> content) {
     return {
       'model': model,
@@ -233,6 +296,40 @@ class AiPhotoReviewService {
       'messages': [
         {'role': 'user', 'content': content},
       ],
+    };
+  }
+
+  /// The Gemini generateContent request body.
+  Map<String, Object?> buildGeminiRequestBody(
+    List<({String caption, String mediaType, String data})> images,
+    int count,
+  ) {
+    return {
+      'system_instruction': {
+        'parts': [
+          {'text': systemPrompt},
+        ],
+      },
+      'contents': [
+        {
+          'role': 'user',
+          'parts': [
+            for (final img in images) ...[
+              {'text': img.caption},
+              {
+                'inline_data': {'mime_type': img.mediaType, 'data': img.data},
+              },
+            ],
+            {'text': _userInstruction(count)},
+          ],
+        },
+      ],
+      'generationConfig': {
+        'maxOutputTokens': 16000,
+        'responseFormat': {
+          'text': {'mimeType': 'APPLICATION_JSON', 'schema': responseSchema},
+        },
+      },
     };
   }
 
@@ -312,7 +409,7 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
     },
   };
 
-  /// Turns the API's JSON reply into an [AnalysisReport].
+  /// Turns the service's reply into an [AnalysisReport].
   ///
   /// Throws [AiPhotoReviewException] on a refusal, a cut-off answer or JSON
   /// that does not match the schema.
@@ -329,29 +426,71 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
         'AI photo review sent unreadable data',
       );
     }
-    final stop = message['stop_reason'];
-    if (stop == 'refusal') {
-      throw const AiPhotoReviewException('AI photo review declined the photos');
+
+    final String text;
+    final String usedModel;
+    final String brand;
+    if (provider == AiPhotoProvider.gemini) {
+      brand = 'Gemini';
+      final blocked = (message['promptFeedback'] as Map?)?['blockReason'];
+      if (blocked != null) {
+        throw const AiPhotoReviewException(
+          'AI photo review declined the photos',
+        );
+      }
+      final candidates = (message['candidates'] as List?) ?? const [];
+      if (candidates.isEmpty || candidates.first is! Map) {
+        throw const AiPhotoReviewException('AI photo review sent no answer');
+      }
+      final first = candidates.first as Map;
+      final finish = first['finishReason'];
+      if (finish == 'MAX_TOKENS') {
+        throw const AiPhotoReviewException(
+          'AI photo review answer was cut off',
+        );
+      }
+      if (finish != null && finish != 'STOP') {
+        throw const AiPhotoReviewException(
+          'AI photo review declined the photos',
+        );
+      }
+      final parts = ((first['content'] as Map?)?['parts'] as List?) ?? const [];
+      text = parts
+          .whereType<Map>()
+          .where((p) => p['thought'] != true)
+          .map((p) => p['text'] as String? ?? '')
+          .join();
+      usedModel = (message['modelVersion'] as String?) ?? model;
+    } else {
+      brand = 'Claude';
+      final stop = message['stop_reason'];
+      if (stop == 'refusal') {
+        throw const AiPhotoReviewException(
+          'AI photo review declined the photos',
+        );
+      }
+      if (stop == 'max_tokens') {
+        throw const AiPhotoReviewException(
+          'AI photo review answer was cut off',
+        );
+      }
+      final blocks = (message['content'] as List?) ?? const [];
+      text = blocks
+          .whereType<Map>()
+          .where((b) => b['type'] == 'text')
+          .map((b) => b['text'] as String? ?? '')
+          .join();
+      usedModel = (message['model'] as String?) ?? model;
     }
-    if (stop == 'max_tokens') {
-      throw const AiPhotoReviewException('AI photo review answer was cut off');
-    }
-    final blocks = (message['content'] as List?) ?? const [];
-    final text = blocks
-        .whereType<Map>()
-        .where((b) => b['type'] == 'text')
-        .map((b) => b['text'] as String? ?? '')
-        .join();
 
     final Map<String, dynamic> answer;
     try {
-      answer = jsonDecode(text) as Map<String, dynamic>;
+      answer = jsonDecode(_stripFence(text)) as Map<String, dynamic>;
     } catch (_) {
       throw const AiPhotoReviewException('AI photo review answer was not JSON');
     }
 
-    final usedModel = (message['model'] as String?) ?? model;
-    final source = 'AI photo review · Claude ($usedModel)';
+    final source = 'AI photo review · $brand ($usedModel)';
 
     if (answer['shows_home_exterior'] == false) {
       return AnalysisReport(
@@ -379,6 +518,13 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
       }
     }
     return buildReport(byTitle.values.toList(), photoCount, source);
+  }
+
+  /// Some models wrap JSON in a ```json fence even when asked not to.
+  static String _stripFence(String text) {
+    final t = text.trim();
+    final m = RegExp(r'^```(?:json)?\s*([\s\S]*?)\s*```$').firstMatch(t);
+    return m == null ? t : m.group(1)!;
   }
 
   AnalysisIssue? _toIssue(Map item, List<CapturePhoto> photos, int photoCount) {

@@ -289,4 +289,160 @@ void main() {
     expect(report.analysisSource, isNot(contains('Claude')));
     expect(report.photoCount, 1);
   });
+
+  group('Gemini', () {
+    String geminiReply(
+      String text, {
+      String finish = 'STOP',
+      Map<String, Object?>? feedback,
+    }) => jsonEncode({
+      'promptFeedback': ?feedback,
+      'candidates': [
+        {
+          'finishReason': finish,
+          'content': {
+            'role': 'model',
+            'parts': [
+              {'text': 'Looking at the gutters first.', 'thought': true},
+              {'text': text},
+            ],
+          },
+        },
+      ],
+      'modelVersion': 'gemini-3.5-flash',
+    });
+
+    AiPhotoReviewService gemini(MockClient client, {String proxyUrl = ''}) =>
+        AiPhotoReviewService(
+          apiKey: '',
+          geminiApiKey: 'AIza-test',
+          proxyUrl: proxyUrl,
+          client: client,
+          prepareImage: (b) async => b,
+        );
+
+    test('is used when only a Gemini key is set, or when chosen', () {
+      expect(
+        gemini(MockClient((_) async => _ok(''))).provider,
+        AiPhotoProvider.gemini,
+      );
+      expect(
+        gemini(MockClient((_) async => _ok(''))).model,
+        AiPhotoReviewService.defaultGeminiModel,
+      );
+      final both = AiPhotoReviewService(
+        apiKey: 'sk-ant-test',
+        geminiApiKey: 'AIza-test',
+      );
+      expect(both.provider, AiPhotoProvider.claude);
+      final chosen = AiPhotoReviewService(
+        apiKey: 'sk-ant-test',
+        geminiApiKey: 'AIza-test',
+        provider: 'gemini',
+      );
+      expect(chosen.provider, AiPhotoProvider.gemini);
+      expect(
+        AiPhotoReviewService(
+          apiKey: '',
+          geminiApiKey: '',
+          provider: 'gemini',
+        ).isConfigured,
+        isFalse,
+      );
+    });
+
+    test('sends photos inline with the Gemini key and answer schema', () async {
+      late http.Request sent;
+      final client = MockClient((req) async {
+        sent = req;
+        return _ok(
+          geminiReply(
+            jsonEncode({'shows_home_exterior': true, 'findings': []}),
+          ),
+        );
+      });
+      await gemini(client).review(
+        [_jpeg, _jpeg],
+        [_photo(_jpeg, 'Front of home', 0), _photo(_jpeg, 'Roof & eaves', 1)],
+      );
+      expect(
+        sent.url.toString(),
+        '${AiPhotoReviewService.geminiApiBase}/gemini-3.5-flash:generateContent',
+      );
+      expect(sent.headers['x-goog-api-key'], 'AIza-test');
+      expect(sent.headers.containsKey('x-api-key'), isFalse);
+      final body = jsonDecode(sent.body) as Map<String, dynamic>;
+      final parts = (body['contents'] as List).first['parts'] as List;
+      final inline = parts.where((p) => p['inline_data'] != null).toList();
+      expect(inline, hasLength(2));
+      expect(inline.first['inline_data']['mime_type'], 'image/jpeg');
+      expect(parts.map((p) => p['text']).join(' '), contains('Roof & eaves'));
+      expect(
+        body['system_instruction']['parts'].first['text'],
+        contains('not evidence'),
+      );
+      final schema =
+          body['generationConfig']['responseFormat']['text']['schema'] as Map;
+      expect(
+        schema['properties']['findings']['items']['properties']['title']['enum'],
+        contains('Possible Gutter Overflow'),
+      );
+    });
+
+    test('findings map the same way as with Claude', () async {
+      final answer = jsonEncode({
+        'shows_home_exterior': true,
+        'findings': [_finding('Possible Gutter Overflow', 'Medium', photo: 1)],
+      });
+      final client = MockClient(
+        (_) async => _ok(geminiReply('```json\n$answer\n```')),
+      );
+      final report = await gemini(
+        client,
+      ).review([_jpeg], [_photo(_jpeg, 'Front of home', 0)]);
+      expect(report.issues.single.title, 'Possible Gutter Overflow');
+      expect(report.issues.single.sourcePhotoLabel, 'Front of home');
+      expect(report.analysisSource, contains('Gemini'));
+      expect(report.overallScore, lessThan(95));
+    });
+
+    test('a review server gets Gemini requests without a key', () async {
+      late http.Request sent;
+      final client = MockClient((req) async {
+        sent = req;
+        return _ok(
+          geminiReply(
+            jsonEncode({'shows_home_exterior': true, 'findings': []}),
+          ),
+        );
+      });
+      await AiPhotoReviewService(
+        apiKey: '',
+        geminiApiKey: '',
+        provider: 'gemini',
+        proxyUrl: 'https://example.test/review',
+        client: client,
+        prepareImage: (b) async => b,
+      ).review([_jpeg], [_photo(_jpeg, 'Front of home', 0)]);
+      expect(sent.url.toString(), 'https://example.test/review');
+      expect(sent.headers.containsKey('x-goog-api-key'), isFalse);
+      expect(jsonDecode(sent.body), contains('contents'));
+    });
+
+    test('blocked, unsafe and cut-off answers throw', () async {
+      final ok = jsonEncode({'shows_home_exterior': true, 'findings': []});
+      for (final reply in [
+        geminiReply(ok, finish: 'SAFETY'),
+        geminiReply(ok, finish: 'MAX_TOKENS'),
+        geminiReply(ok, feedback: {'blockReason': 'SAFETY'}),
+        jsonEncode({'candidates': []}),
+      ]) {
+        final svc = gemini(MockClient((_) async => _ok(reply)));
+        await expectLater(
+          svc.review([_jpeg], [_photo(_jpeg, 'Front of home', 0)]),
+          throwsA(isA<AiPhotoReviewException>()),
+        );
+      }
+    });
+  });
 }
