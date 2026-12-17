@@ -78,6 +78,28 @@ cd ..
 
 Full steps, manual `keytool`, and safety checklist: [`android/PLAY_STORE_SIGNING.md`](android/PLAY_STORE_SIGNING.md). Template: [`android/key.properties.example`](android/key.properties.example).
 
+### Recommended: AI photo review (Gemini free tier or Claude)
+
+Full setup: **[`docs/AI_PHOTO_REVIEW_SETUP.md`](docs/AI_PHOTO_REVIEW_SETUP.md)**.
+
+The on-device check reads pixel statistics and photo labels, so it misses problems a person would see (a clogged gutter) and can report problems that aren't there. The AI photo review sends each photo to an AI model that looks at it and picks findings from the same list of titles the app already uses for contractor routing, retakes and the house map. Two services are supported:
+
+- **Gemini (Google):** has a free tier. Google may use free-tier photos to improve its products, and its staff may read them.
+- **Claude (Anthropic):** paid per scan (about 10 to 20 cents for 6 photos); photos are not used for training.
+
+```powershell
+# Free, for testing: paste a key from https://aistudio.google.com into formspree.env.json
+#    "GEMINI_API_KEY": "AIza..."
+# Or paid: "ANTHROPIC_API_KEY": "sk-ant-..."
+flutter run --dart-define-from-file=formspree.env.json
+
+# Store release: point the app at your own review server, which holds the key
+#    "AI_PHOTO_REVIEW_URL": "https://your-server.example/review",
+#    "AI_PHOTO_REVIEW_PROVIDER": "gemini"   # or "claude"
+```
+
+When nothing is set, or the review can't be reached, the app uses Google Cloud Vision (if configured) and then the on-device check, as before.
+
 ### Optional: Google Cloud Vision (primary when configured)
 
 Full setup: **[`docs/VISION_API_SETUP.md`](docs/VISION_API_SETUP.md)**.

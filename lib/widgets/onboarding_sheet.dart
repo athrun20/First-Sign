@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../legal/privacy_copy.dart';
 import '../services/onboarding_store.dart';
 import '../theme/app_lux.dart';
 
@@ -117,8 +118,7 @@ class _OnboardingSheet extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    'No account needed. Photos and reports stay on this device '
-                    'until you choose to request a quote through First Sign.',
+                    PrivacyCopy.onboardingLine,
                     style: GoogleFonts.inter(
                       fontSize: 14,
                       height: 1.5,

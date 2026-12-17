@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../models/analysis_models.dart';
 import '../models/capture_models.dart';
+import 'ai_photo_review_service.dart';
 import 'analysis_feature_snapshot.dart';
 import 'finding_retake_service.dart';
 
@@ -37,10 +38,18 @@ class ExteriorAnalysisService {
     http.Client? client,
     this.localAnalysisDelay = const Duration(milliseconds: 650),
     this.forceLocalOnly = false,
-  }) : visionApiKey = resolveVisionApiKey(visionApiKey) {
+    AiPhotoReviewService? aiPhotoReview,
+  }) : visionApiKey = resolveVisionApiKey(visionApiKey),
+       aiPhotoReview = aiPhotoReview ?? AiPhotoReviewService(client: client) {
     // Lazy HTTP client: avoid constructing Client outside a test binding zone.
     _httpClient = client;
   }
+
+  /// AI photo review (Claude or Gemini). Used first when a key or review server is
+  /// configured (see docs/AI_PHOTO_REVIEW_SETUP.md).
+  final AiPhotoReviewService aiPhotoReview;
+
+  bool get hasAiPhotoReview => !forceLocalOnly && aiPhotoReview.isConfigured;
 
   final String visionApiKey;
   http.Client? _httpClient;
@@ -1467,7 +1476,59 @@ class ExteriorAnalysisService {
               ),
           ];
 
-    // Primary path: real Google Cloud Vision when a key is configured.
+    // Primary path: an AI model that looks at the photos, when configured.
+    // If it fails, the scan still finishes with Vision or the on-device
+    // check, but the report says so and those findings are toned down.
+    if (hasAiPhotoReview) {
+      try {
+        return await aiPhotoReview.review(imageBytes, photos);
+      } catch (e) {
+        final fallback = await _analyzeWithoutAi(imageBytes, photos);
+        return withAiReviewFailed(
+          fallback,
+          AiPhotoReviewService.describeFailure(e),
+        );
+      }
+    }
+    return _analyzeWithoutAi(imageBytes, photos);
+  }
+
+  /// Highest confidence a fallback finding may show when the AI review was
+  /// turned on but failed. 70 reads as "Moderate Confidence" in the app, so
+  /// the older check never shows "High Confidence" in place of the AI.
+  static const int aiFallbackMaxConfidence = 70;
+
+  /// Marks a fallback report: adds a note the report screen shows, caps each
+  /// finding's confidence and rescores. The older on-device check reports
+  /// damage on healthy roofs too often to be shown with high confidence.
+  static AnalysisReport withAiReviewFailed(
+    AnalysisReport fallback,
+    String reason,
+  ) {
+    final softened = [
+      for (final issue in fallback.issues)
+        issue.confidence > aiFallbackMaxConfidence
+            ? issue.copyWith(confidence: aiFallbackMaxConfidence)
+            : issue,
+    ];
+    final rescored = AiPhotoReviewService.buildReport(
+      softened,
+      fallback.photoCount,
+      fallback.analysisSource,
+    );
+    return rescored.copyWith(
+      aiReviewNote:
+          "The AI photo check couldn't run, so these results come from the "
+          'older on-device check, which is less accurate. Treat them as a '
+          'rough first look. Reason: $reason',
+    );
+  }
+
+  Future<AnalysisReport> _analyzeWithoutAi(
+    List<Uint8List> imageBytes,
+    List<CapturePhoto> photos,
+  ) async {
+    // Google Cloud Vision labels when a key is configured.
     if (hasVisionKey) {
       try {
         return await _analyzeWithGoogleVision(imageBytes, photos);

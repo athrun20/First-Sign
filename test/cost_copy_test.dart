@@ -3,6 +3,7 @@ import 'package:pillar_ai/legal/cost_copy.dart';
 import 'package:pillar_ai/legal/privacy_copy.dart';
 import 'package:pillar_ai/legal/product_copy.dart';
 import 'package:pillar_ai/models/analysis_models.dart';
+import 'package:pillar_ai/services/ai_photo_review_service.dart';
 
 void main() {
   group('CostCopy canonical strings', () {
@@ -34,7 +35,10 @@ void main() {
     test('privacy and quote copy reuse the same voice', () {
       expect(PrivacyCopy.planningRangeNote, CostCopy.footnote);
       expect(PrivacyCopy.quoteIntro, contains(CostCopy.inlineNote));
-      expect(PrivacyCopy.quoteIntro.toLowerCase(), isNot(contains('ai estimate')));
+      expect(
+        PrivacyCopy.quoteIntro.toLowerCase(),
+        isNot(contains('ai estimate')),
+      );
       expect(PrivacyCopy.quoteIntro.toLowerCase(), isNot(contains('firm bid')));
     });
 
@@ -44,10 +48,19 @@ void main() {
       expect(CostCopy.isWithheldRange('TBD — no exterior findings'), isTrue);
       expect(CostCopy.compact('TBD'), CostCopy.withheld);
       expect(CostCopy.labeled(''), CostCopy.withheld);
-      expect(CostCopy.labeled(r'$1,200 – $3,200'), contains(CostCopy.shortLabel));
+      expect(
+        CostCopy.labeled(r'$1,200 – $3,200'),
+        contains(CostCopy.shortLabel),
+      );
       expect(CostCopy.labeled(r'$1,200 – $3,200'), contains(r'$1,200'));
-      expect(CostCopy.labeled(r'$1,200 – $3,200').toLowerCase(), isNot(contains('estimate')));
-      expect(CostCopy.labeled(r'$1,200 – $3,200').toLowerCase(), isNot(contains('bid')));
+      expect(
+        CostCopy.labeled(r'$1,200 – $3,200').toLowerCase(),
+        isNot(contains('estimate')),
+      );
+      expect(
+        CostCopy.labeled(r'$1,200 – $3,200').toLowerCase(),
+        isNot(contains('bid')),
+      );
     });
   });
 
@@ -78,10 +91,54 @@ void main() {
       );
       expect(issue.planningCostLabel, startsWith(CostCopy.shortLabel));
       expect(issue.planningCostLabel, contains(r'$1,800'));
-      expect(issue.planningCostLabel.toLowerCase(), isNot(contains('estimate')));
+      expect(
+        issue.planningCostLabel.toLowerCase(),
+        isNot(contains('estimate')),
+      );
       expect(issue.planningCostLabel.toLowerCase(), isNot(contains('bid')));
       expect(issue.shortPlanningRange, contains(r'$1,800'));
       expect(issue.storyInsightParagraph, contains(CostCopy.inlineNote));
+    });
+  });
+
+  group('Privacy copy matches where photos go', () {
+    test('no AI service: analysis stays on the device', () {
+      expect(PrivacyCopy.bodyFor(null), contains('Analysis runs on-device'));
+      expect(PrivacyCopy.shortLineFor(null), contains('stay on this device'));
+      expect(
+        PrivacyCopy.onboardingLineFor(null),
+        contains('stay on this device'),
+      );
+      // Tests build without keys, so the live getters show the local text.
+      expect(PrivacyCopy.body, PrivacyCopy.bodyFor(null));
+    });
+
+    test('Gemini: says photos go to Google and what Google may do', () {
+      const g = AiPhotoProvider.gemini;
+      for (final text in [
+        PrivacyCopy.bodyFor(g),
+        PrivacyCopy.shortLineFor(g),
+        PrivacyCopy.onboardingLineFor(g),
+      ]) {
+        expect(text, contains("Google's Gemini AI"));
+        expect(text, isNot(contains('Photos and reports stay on this device')));
+      }
+      expect(PrivacyCopy.bodyFor(g), contains('people at Google may review'));
+      expect(
+        PrivacyCopy.bodyFor(g),
+        isNot(contains('Analysis runs on-device')),
+      );
+    });
+
+    test('Claude: says photos go to Anthropic', () {
+      const c = AiPhotoProvider.claude;
+      expect(PrivacyCopy.bodyFor(c), contains("Anthropic's Claude AI"));
+      expect(PrivacyCopy.shortLineFor(c), contains("Anthropic's Claude AI"));
+    });
+
+    test('quote copy no longer promises photos never leave the device', () {
+      expect(PrivacyCopy.quoteFootnote, contains('not sent with the quote'));
+      expect(PrivacyCopy.quoteSentBody, isNot(contains('stay on this device')));
     });
   });
 }
