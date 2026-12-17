@@ -906,6 +906,10 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                   const SizedBox(height: 12),
                   _reveal(_statsFade, _buildAiReviewNote(report.aiReviewNote)),
                 ],
+                if (report.usedAiReview) ...[
+                  const SizedBox(height: 12),
+                  _reveal(_statsFade, _buildCheckedByLine(report.checkedByLine)),
+                ],
                 if (report.isSinglePhotoScan) ...[
                   const SizedBox(height: 12),
                   _reveal(_statsFade, _buildQuickScanNote()),
@@ -1442,6 +1446,28 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
           ),
         ),
       ),
+    );
+  }
+
+  /// Names the AI model that produced this report.
+  Widget _buildCheckedByLine(String line) {
+    return Row(
+      key: const ValueKey('ai-review-checked-by'),
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const Icon(Icons.verified_outlined, size: 16, color: _Lux.emeraldDeep),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            line,
+            style: GoogleFonts.inter(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: _Lux.emeraldDeep,
+            ),
+          ),
+        ),
+      ],
     );
   }
 

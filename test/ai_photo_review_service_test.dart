@@ -333,6 +333,31 @@ void main() {
     expect(AnalysisReport.fromJson(fallback.toJson()).aiReviewNote, isEmpty);
   });
 
+  test('an AI report names its checker; a fallback report does not', () {
+    final ai = AiPhotoReviewService.buildReport(
+      const [],
+      1,
+      'AI photo review · Gemini (gemini-3.6-flash)',
+    );
+    expect(ai.usedAiReview, isTrue);
+    expect(ai.aiReviewProvider, 'Gemini');
+    expect(
+      ai.checkedByLine,
+      'Checked by Gemini AI photo review · gemini-3.6-flash',
+    );
+    expect(ai.conditionStory, isNot(contains('on-device')));
+    expect(ai.conditionStory, contains('AI photo review (Gemini)'));
+
+    final local = AiPhotoReviewService.buildReport(
+      const [],
+      1,
+      'AI exterior screening · local multi-feature',
+    );
+    expect(local.usedAiReview, isFalse);
+    expect(local.checkedByLine, isEmpty);
+    expect(local.conditionStory, contains('on-device'));
+  });
+
   test('failure reasons read plainly and keep Google\'s message', () {
     String why(int code, String body) => AiPhotoReviewService.describeFailure(
       AiPhotoReviewException(

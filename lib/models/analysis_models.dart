@@ -1480,7 +1480,9 @@ class AnalysisReport {
   /// Score meaning in plain language (overall condition chapter).
   String get scoreMeaning {
     final s = overallScore;
-    final engine = usedCloudVision
+    final engine = usedAiReview
+        ? 'AI photo review ($aiReviewProvider)'
+        : usedCloudVision
         ? 'Cloud Vision + local features'
         : 'on-device multi-feature screening';
     final coverage = photoCount <= 1
@@ -1523,6 +1525,13 @@ class AnalysisReport {
 
     final photoBit = photoCount <= 0
         ? ''
+        : usedAiReview
+        ? (photoCount == 1
+              ? ' Based on a single photo (Quick Scan) checked by an AI model '
+                    '($aiReviewProvider) — other sides of the house are not covered, '
+                    'so treat this as a focused first look.'
+              : ' Based on $photoCount photos checked by an AI model '
+                    '($aiReviewProvider).')
         : photoCount == 1
         ? (usedCloudVision
               ? ' Based on a single photo with Google Cloud Vision — AI scene '
@@ -1574,6 +1583,29 @@ class AnalysisReport {
       if (issue.forensicConfidenceTitle == 'Limited Visibility') return true;
     }
     return false;
+  }
+
+  /// True when an AI model (Gemini or Claude) looked at the photos and
+  /// produced this report, not the on-device fallback.
+  bool get usedAiReview =>
+      analysisSource.toLowerCase().startsWith('ai photo review');
+
+  /// "Gemini" or "Claude" when [usedAiReview], from the report source
+  /// ("AI photo review · Gemini (model)").
+  String get aiReviewProvider {
+    if (!usedAiReview) return '';
+    final m = RegExp(r'·\s*([^(]+?)\s*(?:\(|$)').firstMatch(analysisSource);
+    return m?.group(1)?.trim() ?? 'AI';
+  }
+
+  /// One line naming what produced this report, for the report screen.
+  String get checkedByLine {
+    if (!usedAiReview) return '';
+    final m = RegExp(r'\(([^)]+)\)\s*$').firstMatch(analysisSource);
+    final model = m?.group(1)?.trim() ?? '';
+    return model.isEmpty
+        ? 'Checked by $aiReviewProvider AI photo review'
+        : 'Checked by $aiReviewProvider AI photo review · $model';
   }
 
   /// True when the report source indicates Google Cloud Vision was used.
