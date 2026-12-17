@@ -31,7 +31,7 @@ Google's terms for the free tier (https://ai.google.dev/gemini-api/terms) say:
 - You shouldn't send sensitive, confidential or personal information.
 - You may not use the free tier for an app that serves people in the European Economic Area, Switzerland or the UK.
 
-Home photos can show a house number, a car's license plate or people. Tell customers in your privacy policy that photos are sent to Google for review, and ask them to keep people and house numbers out of frame. Turning on billing for the same Google key moves you to the paid tier, where Google doesn't use the data this way.
+Home photos can show a house number, a car's license plate or people. Tell customers in your privacy policy that photos are sent to Google for review, and ask them to keep people and house numbers out of frame. Turning on billing for the same Google key moves you to the paid tier, where Google doesn't use the data this way. The app's own Privacy & data screen, its welcome sheet and its quote screens change their wording by themselves when a Gemini or Claude key (or a review server) is set, saying where photos go. If you move to Gemini's paid tier, update the free-tier sentence in `lib/legal/privacy_copy.dart`, and keep any privacy policy you publish elsewhere in step.
 
 ### Try it
 

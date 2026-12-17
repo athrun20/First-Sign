@@ -1,3 +1,4 @@
+import '../services/ai_photo_review_service.dart';
 import 'cost_copy.dart';
 import 'product_copy.dart';
 
@@ -10,17 +11,64 @@ abstract final class PrivacyCopy {
 
   static const title = 'Privacy & data';
 
-  /// One-line privacy summary (home footer, profile chip, privacy header).
-  static const shortLine =
+  /// Summary line for builds with no AI photo service set.
+  static const _localShortLine =
       'Photos and reports stay on this device by default. Quote requests email '
       'your contact details and a report summary to our team; a copy is also '
       'saved on this device.';
 
-  static const body = '''
+  /// Which AI service, if any, this build sends scan photos to.
+  static AiPhotoProvider? get configuredAiProvider {
+    final ai = AiPhotoReviewService();
+    return ai.isConfigured ? ai.provider : null;
+  }
+
+  /// One-line privacy summary (home footer, profile chip, privacy header).
+  static String get shortLine => shortLineFor(configuredAiProvider);
+
+  static String shortLineFor(AiPhotoProvider? provider) => switch (provider) {
+    null => _localShortLine,
+    AiPhotoProvider.gemini =>
+      'Scan photos are sent to Google\'s Gemini AI to be checked. Photos and '
+          'reports are saved on this device. Quote requests email your contact '
+          'details and a report summary to our team.',
+    AiPhotoProvider.claude =>
+      'Scan photos are sent to Anthropic\'s Claude AI to be checked. Photos and '
+          'reports are saved on this device. Quote requests email your contact '
+          'details and a report summary to our team.',
+  };
+
+  /// How photos are analyzed, for the privacy screen.
+  static String analysisLineFor(AiPhotoProvider? provider) =>
+      switch (provider) {
+        null =>
+          '• Analysis runs on-device using image features. If a Google Cloud '
+              'Vision API key is set at build time, images may be sent to '
+              'Google for that analysis pass only.',
+        AiPhotoProvider.gemini =>
+          '• To check your home, the photos from each scan are sent to '
+              'Google\'s Gemini AI service, which looks at them and sends back '
+              'findings. Under Google\'s free-tier terms, Google may keep the '
+              'photos and use them to improve its products, and people at '
+              'Google may review them. Please avoid photos that show people, '
+              'license plates or personal papers. If Gemini can\'t be reached, '
+              'the scan runs on this device instead.',
+        AiPhotoProvider.claude =>
+          '• To check your home, the photos from each scan are sent to '
+              'Anthropic\'s Claude AI service, which looks at them and sends '
+              'back findings. Under Anthropic\'s commercial terms, the photos '
+              'are not used to train its AI models. If Claude can\'t be '
+              'reached, the scan runs on this device instead.',
+      };
+
+  static String get body => bodyFor(configuredAiProvider);
+
+  static String bodyFor(AiPhotoProvider? provider) =>
+      '''
 ${ProductCopy.displayName} is built local-first.
 
 • Photos you capture are stored on this device (compressed) so you can reopen reports and resume a scan.
-• Analysis runs on-device using image features. If a Google Cloud Vision API key is set at build time, images may be sent to Google for that analysis pass only.
+${analysisLineFor(provider)}
 • Profile details (name, phone, email, address) stay on this device and autofill quote requests — they are not shared until you submit a quote.
 • When you request a quote, we email your contact details and a report summary (score, top findings, planning range) via Formspree to our team, and send a short confirmation to the email you entered. A contractor lead is also saved on this device for follow-up tools. There is no full cloud backup of photos or reports.
 • Shared PDFs leave your device when you export or share them. Treat them like any other file you send.
@@ -38,8 +86,25 @@ This is an AI exterior screening tool — not a licensed home inspection, apprai
 
   /// Report history empty-state privacy note.
   static const reportsStayLocal =
-      'Private by design — assessments stay on this device until you export a '
+      'Private by design — saved reports stay on this device until you export a '
       'PDF or request a quote.';
+
+  /// Onboarding welcome line about where photos go.
+  static String get onboardingLine => onboardingLineFor(configuredAiProvider);
+
+  static String onboardingLineFor(
+    AiPhotoProvider? provider,
+  ) => switch (provider) {
+    null =>
+      'No account needed. Photos and reports stay on this device '
+          'until you choose to request a quote through ${ProductCopy.displayName}.',
+    AiPhotoProvider.gemini =>
+      'No account needed. Photos are sent to Google\'s Gemini AI to be '
+          'checked, and your reports are saved on this device.',
+    AiPhotoProvider.claude =>
+      'No account needed. Photos are sent to Anthropic\'s Claude AI to be '
+          'checked, and your reports are saved on this device.',
+  };
 
   // ── Screening disclaimers (consistent everywhere) ────────────────────────
 
@@ -70,15 +135,15 @@ This is an AI exterior screening tool — not a licensed home inspection, apprai
       'Submitting emails your name, phone, email, address, score, top findings, '
       'and planning range to our team, and sends you a short confirmation at the '
       'email you enter. A copy is also saved on this device for contractor '
-      'follow-up. Your photos and full report stay on this device unless you '
-      'export a PDF or share them.';
+      'follow-up. Your photos and full report are not sent with the quote '
+      'request.';
 
   /// Confirmation after successful remote send.
   static const quoteSentBody =
       'Your quote request was emailed to our team with a report summary '
       '(score, findings, planning range). A short confirmation may also arrive '
       'at the email you entered. A contractor can follow up using the details '
-      'you shared. Photos stay on this device unless you export them.';
+      'you shared. Your photos were not sent with the request.';
 
   /// Confirmation when only saved locally.
   static const quoteSavedLocalBody =
