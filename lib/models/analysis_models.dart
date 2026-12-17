@@ -1423,6 +1423,10 @@ class AnalysisReport {
   final String analysisSource; // e.g. Google Vision, Local placeholder
   final int photoCount;
 
+  /// Set when the AI photo review was turned on but could not run, so these
+  /// results come from the older on-device check. Shown on the report.
+  final String aiReviewNote;
+
   const AnalysisReport({
     required this.overallScore,
     required this.conditionLabel,
@@ -1430,6 +1434,7 @@ class AnalysisReport {
     required this.estimatedRepairRange,
     required this.analysisSource,
     required this.photoCount,
+    this.aiReviewNote = '',
   });
 
   AnalysisReport copyWith({
@@ -1439,6 +1444,7 @@ class AnalysisReport {
     String? estimatedRepairRange,
     String? analysisSource,
     int? photoCount,
+    String? aiReviewNote,
   }) {
     return AnalysisReport(
       overallScore: overallScore ?? this.overallScore,
@@ -1447,6 +1453,7 @@ class AnalysisReport {
       estimatedRepairRange: estimatedRepairRange ?? this.estimatedRepairRange,
       analysisSource: analysisSource ?? this.analysisSource,
       photoCount: photoCount ?? this.photoCount,
+      aiReviewNote: aiReviewNote ?? this.aiReviewNote,
     );
   }
 
@@ -1798,6 +1805,7 @@ class AnalysisReport {
       estimatedRepairRange: json['estimatedRepairRange'] as String? ?? 'TBD',
       analysisSource: json['analysisSource'] as String? ?? '',
       photoCount: (json['photoCount'] as num?)?.round() ?? 0,
+      aiReviewNote: json['aiReviewNote'] as String? ?? '',
     );
   }
 
@@ -1808,5 +1816,6 @@ class AnalysisReport {
     'estimatedRepairRange': estimatedRepairRange,
     'analysisSource': analysisSource,
     'photoCount': photoCount,
+    if (aiReviewNote.isNotEmpty) 'aiReviewNote': aiReviewNote,
   };
 }

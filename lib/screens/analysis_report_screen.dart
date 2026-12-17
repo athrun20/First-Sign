@@ -902,6 +902,10 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                     ),
                   ),
                 ],
+                if (report.aiReviewNote.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  _reveal(_statsFade, _buildAiReviewNote(report.aiReviewNote)),
+                ],
                 if (report.isSinglePhotoScan) ...[
                   const SizedBox(height: 12),
                   _reveal(_statsFade, _buildQuickScanNote()),
@@ -1436,6 +1440,32 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  /// Shown when the AI photo check was on but could not run.
+  Widget _buildAiReviewNote(String note) {
+    return Container(
+      key: const ValueKey('ai-review-note'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFFDC2626).withValues(alpha: 0.25),
+          width: 0.75,
+        ),
+      ),
+      child: Text(
+        note,
+        style: GoogleFonts.inter(
+          fontSize: 13,
+          height: 1.45,
+          color: _Lux.body,
+          fontWeight: FontWeight.w500,
         ),
       ),
     );

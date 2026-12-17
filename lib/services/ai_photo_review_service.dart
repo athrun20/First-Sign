@@ -70,7 +70,17 @@ class AiPhotoReviewService {
   }
 
   static const String defaultModel = 'claude-opus-5-5';
-  static const String defaultGeminiModel = 'gemini-3.5-flash';
+
+  /// Stable Flash model with a free tier, image input and structured output.
+  static const String defaultGeminiModel = 'gemini-3.6-flash';
+
+  /// Tried in order when Google answers that the chosen model isn't found
+  /// (models are retired over time).
+  static const List<String> geminiFallbackModels = [
+    'gemini-3.6-flash',
+    'gemini-3.8-flash',
+    'gemini-3.5-flash',
+  ];
   static const String apiUrl = 'https://api.anthropic.com/v1/messages';
   static const String apiVersion = '2026-10-21';
   static const String geminiApiBase =
@@ -231,12 +241,13 @@ class AiPhotoReviewService {
           ]);
 
     final headers = <String, String>{'content-type': 'application/json'};
-    final Uri uri;
+    var uri = Uri();
+    var usedModel = model;
     if (proxyUrl.isNotEmpty) {
       // The server adds the key; the app never holds it.
       uri = Uri.parse(proxyUrl);
     } else if (gemini) {
-      uri = Uri.parse('$geminiApiBase/$model:generateContent');
+      uri = Uri.parse('$geminiApiBase/$usedModel:generateContent');
       headers['x-goog-api-key'] = geminiApiKey;
     } else {
       uri = Uri.parse(apiUrl);
@@ -254,7 +265,9 @@ class AiPhotoReviewService {
             .post(uri, headers: headers, body: jsonEncode(b))
             .timeout(timeout);
       } catch (e) {
-        throw AiPhotoReviewException('Could not reach the AI photo review: $e');
+        throw AiPhotoReviewException(
+          'The app could not reach the AI service ($e)',
+        );
       }
     }
 
@@ -268,9 +281,30 @@ class AiPhotoReviewService {
       headers.remove('anthropic-beta');
       response = await send(body);
     }
+    if (gemini) {
+      // Google retires model names over time. When the chosen one isn't
+      // found, try the next known Flash model rather than giving up.
+      if (proxyUrl.isEmpty && _modelNotFound(response)) {
+        for (final next in geminiFallbackModels) {
+          if (next == usedModel) continue;
+          usedModel = next;
+          uri = Uri.parse('$geminiApiBase/$usedModel:generateContent');
+          response = await send(body);
+          if (!_modelNotFound(response)) break;
+        }
+      }
+      // Older API versions only know the earlier structured-output fields.
+      if (response.statusCode == 400 && _rejectsResponseFormat(response)) {
+        body['generationConfig'] = _legacyGeminiGenerationConfig();
+        response = await send(body);
+      }
+    }
     if (response.statusCode != 200) {
       throw AiPhotoReviewException(
         'AI photo review returned ${response.statusCode}',
+        statusCode: response.statusCode,
+        detail: errorDetail(response.body),
+        model: usedModel,
       );
     }
 
@@ -297,6 +331,60 @@ class AiPhotoReviewService {
         {'role': 'user', 'content': content},
       ],
     };
+  }
+
+  static bool _modelNotFound(http.Response r) =>
+      r.statusCode == 404 && !r.body.toLowerCase().contains('api key');
+
+  static bool _rejectsResponseFormat(http.Response r) {
+    final b = r.body.toLowerCase();
+    return b.contains('responseformat') ||
+        b.contains('response_format') ||
+        (b.contains('unknown name') && b.contains('generation_config'));
+  }
+
+  /// generationConfig using responseMimeType + responseJsonSchema, the
+  /// structured-output fields from before responseFormat.
+  static Map<String, Object?> _legacyGeminiGenerationConfig() => {
+    'maxOutputTokens': 16000,
+    'responseMimeType': 'application/json',
+    'responseJsonSchema': responseSchema,
+  };
+
+  /// The provider's own error message from an error body, shortened. Neither
+  /// Google nor Anthropic puts the key in these messages.
+  static String errorDetail(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map && decoded['error'] is Map) {
+        final msg = (decoded['error'] as Map)['message'];
+        if (msg is String && msg.trim().isNotEmpty) {
+          final t = msg.trim().replaceAll(RegExp(r'\s+'), ' ');
+          return t.length > 220 ? '${t.substring(0, 220)}…' : t;
+        }
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  /// One plain sentence on why a review failed, for the report screen.
+  static String describeFailure(Object error) {
+    if (error is AiPhotoReviewException) {
+      final code = error.statusCode;
+      final detail = error.detail.isEmpty ? '' : ' (${error.detail})';
+      if (code == null) return '${error.message}.';
+      if (code == 400 && error.detail.toLowerCase().contains('api key')) {
+        return 'the AI service did not accept the API key$detail.';
+      }
+      return switch (code) {
+        401 || 403 => 'the AI service did not accept the API key$detail.',
+        404 => 'the AI model "${error.model}" was not found$detail.',
+        429 => 'the free usage limit was reached for now$detail.',
+        >= 500 => 'the AI service was busy or down ($code).',
+        _ => 'the AI service answered with error $code$detail.',
+      };
+    }
+    return 'something unexpected went wrong ($error).';
   }
 
   /// The Gemini generateContent request body.
@@ -731,8 +819,22 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
 }
 
 class AiPhotoReviewException implements Exception {
-  const AiPhotoReviewException(this.message);
+  const AiPhotoReviewException(
+    this.message, {
+    this.statusCode,
+    this.detail = '',
+    this.model = '',
+  });
   final String message;
+
+  /// HTTP status from the AI service, when it answered.
+  final int? statusCode;
+
+  /// The service's own error message, shortened.
+  final String detail;
+
+  /// Model the failed request named.
+  final String model;
   @override
   String toString() => 'AiPhotoReviewException: $message';
 }

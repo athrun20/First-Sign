@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:pillar_ai/models/analysis_models.dart';
 import 'package:pillar_ai/models/capture_models.dart';
 import 'package:pillar_ai/services/ai_photo_review_service.dart';
 import 'package:pillar_ai/services/contractor_matching.dart';
@@ -288,6 +289,73 @@ void main() {
         .timeout(const Duration(seconds: 30));
     expect(report.analysisSource, isNot(contains('Claude')));
     expect(report.photoCount, 1);
+    // The report says the AI check didn't run, and why.
+    expect(report.aiReviewNote, contains("couldn't run"));
+    expect(report.aiReviewNote, contains('busy or down'));
+    for (final issue in report.issues) {
+      expect(
+        issue.confidence,
+        lessThanOrEqualTo(ExteriorAnalysisService.aiFallbackMaxConfidence),
+      );
+    }
+  });
+
+  test('a fallback roof finding never shows as High Confidence', () {
+    const fallback = AnalysisReport(
+      overallScore: 86,
+      conditionLabel: 'Good',
+      issues: [
+        AnalysisIssue(
+          title: 'Missing / Damaged Shingles',
+          location: 'Roof field, ridges & valleys',
+          severity: 'Medium',
+          cost: r'$1,300 – $2,450',
+          confidence: 86,
+          insight: 'Disrupted upper-plane texture.',
+        ),
+      ],
+      estimatedRepairRange: r'$1,300 – $2,450',
+      analysisSource: 'AI exterior screening · local multi-feature',
+      photoCount: 1,
+    );
+    final report = ExteriorAnalysisService.withAiReviewFailed(
+      fallback,
+      'the AI model "x" was not found.',
+    );
+    final issue = report.issues.single;
+    expect(issue.confidence, ExteriorAnalysisService.aiFallbackMaxConfidence);
+    expect(issue.forensicConfidenceTitle, isNot('High Confidence'));
+    expect(issue.homeownerTitle, startsWith('Possible'));
+    expect(report.aiReviewNote, contains('was not found'));
+    // The note survives saving and reopening the report.
+    final reopened = AnalysisReport.fromJson(report.toJson());
+    expect(reopened.aiReviewNote, report.aiReviewNote);
+    expect(AnalysisReport.fromJson(fallback.toJson()).aiReviewNote, isEmpty);
+  });
+
+  test('failure reasons read plainly and keep Google\'s message', () {
+    String why(int code, String body) => AiPhotoReviewService.describeFailure(
+      AiPhotoReviewException(
+        'x',
+        statusCode: code,
+        detail: AiPhotoReviewService.errorDetail(body),
+        model: 'gemini-3.6-flash',
+      ),
+    );
+    final badKey = jsonEncode({
+      'error': {'code': 400, 'message': 'API key not valid.'},
+    });
+    expect(why(400, badKey), contains('did not accept the API key'));
+    expect(why(403, '{}'), contains('did not accept the API key'));
+    expect(why(429, '{}'), contains('usage limit'));
+    expect(why(404, '{}'), contains('gemini-3.6-flash'));
+    expect(why(503, '{}'), contains('busy or down'));
+    expect(
+      AiPhotoReviewService.describeFailure(
+        const AiPhotoReviewException('The app could not reach the AI service'),
+      ),
+      contains('could not reach'),
+    );
   });
 
   group('Gemini', () {
@@ -309,7 +377,7 @@ void main() {
           },
         },
       ],
-      'modelVersion': 'gemini-3.5-flash',
+      'modelVersion': 'gemini-3.6-flash',
     });
 
     AiPhotoReviewService gemini(MockClient client, {String proxyUrl = ''}) =>
@@ -367,7 +435,7 @@ void main() {
       );
       expect(
         sent.url.toString(),
-        '${AiPhotoReviewService.geminiApiBase}/gemini-3.5-flash:generateContent',
+        '${AiPhotoReviewService.geminiApiBase}/gemini-3.6-flash:generateContent',
       );
       expect(sent.headers['x-goog-api-key'], 'AIza-test');
       expect(sent.headers.containsKey('x-api-key'), isFalse);
@@ -427,6 +495,102 @@ void main() {
       expect(sent.url.toString(), 'https://example.test/review');
       expect(sent.headers.containsKey('x-goog-api-key'), isFalse);
       expect(jsonDecode(sent.body), contains('contents'));
+    });
+
+    test(
+      'tries the next Flash model when Google says a model is gone',
+      () async {
+        final asked = <String>[];
+        final client = MockClient((req) async {
+          asked.add(req.url.pathSegments.last);
+          if (asked.length == 1) {
+            return _ok(
+              jsonEncode({
+                'error': {
+                  'code': 404,
+                  'message':
+                      'models/gemini-old is not found for API version v1beta',
+                },
+              }),
+              404,
+            );
+          }
+          return _ok(
+            geminiReply(
+              jsonEncode({'shows_home_exterior': true, 'findings': []}),
+            ),
+          );
+        });
+        final report = await AiPhotoReviewService(
+          apiKey: '',
+          geminiApiKey: 'AIza-test',
+          model: 'gemini-old',
+          client: client,
+          prepareImage: (b) async => b,
+        ).review([_jpeg], [_photo(_jpeg, 'Roof & eaves', 0)]);
+        expect(asked, [
+          'gemini-old:generateContent',
+          '${AiPhotoReviewService.geminiFallbackModels.first}:generateContent',
+        ]);
+        expect(report.analysisSource, contains('Gemini'));
+      },
+    );
+
+    test('falls back to the older answer-format fields if rejected', () async {
+      final bodies = <Map<String, dynamic>>[];
+      final client = MockClient((req) async {
+        bodies.add(jsonDecode(req.body) as Map<String, dynamic>);
+        if (bodies.length == 1) {
+          return _ok(
+            jsonEncode({
+              'error': {
+                'code': 400,
+                'message':
+                    'Invalid JSON payload received. Unknown name '
+                    '"responseFormat" at \'generation_config\': '
+                    'Cannot find field.',
+              },
+            }),
+            400,
+          );
+        }
+        return _ok(
+          geminiReply(
+            jsonEncode({'shows_home_exterior': true, 'findings': []}),
+          ),
+        );
+      });
+      await gemini(client).review([_jpeg], [_photo(_jpeg, 'Roof & eaves', 0)]);
+      expect(bodies, hasLength(2));
+      final config = bodies.last['generationConfig'] as Map<String, dynamic>;
+      expect(config.containsKey('responseFormat'), isFalse);
+      expect(config['responseMimeType'], 'application/json');
+      expect(config['responseJsonSchema'], isA<Map>());
+    });
+
+    test('a rejected key is reported, not retried on other models', () async {
+      var calls = 0;
+      final client = MockClient((_) async {
+        calls++;
+        return _ok(
+          jsonEncode({
+            'error': {'code': 400, 'message': 'API key not valid.'},
+          }),
+          400,
+        );
+      });
+      try {
+        await gemini(
+          client,
+        ).review([_jpeg], [_photo(_jpeg, 'Roof & eaves', 0)]);
+        fail('should throw');
+      } on AiPhotoReviewException catch (e) {
+        expect(calls, 1);
+        expect(
+          AiPhotoReviewService.describeFailure(e),
+          contains('did not accept the API key'),
+        );
+      }
     });
 
     test('blocked, unsafe and cut-off answers throw', () async {
