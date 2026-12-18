@@ -81,6 +81,27 @@ Color reportHealthColor(int score) {
   return _Lux.danger;
 }
 
+/// True when the report holds a high-priority finding clear enough to act on
+/// (not one that only asks for a closer photo).
+///
+/// One High finding caps the score at 76, which still sits in the Stable band,
+/// so the score alone can put "Stable" beside a fix-soon item.
+bool reportHasActionableHigh(AnalysisReport report) => report.issues.any(
+  (i) => i.severity == 'High' && !i.needsCloserPhoto,
+);
+
+/// Header label: [reportHealthLabel], but never calmer than the findings.
+String reportHealthLabelFor(AnalysisReport report) =>
+    reportHasActionableHigh(report)
+    ? 'Needs Attention'
+    : reportHealthLabel(report.overallScore);
+
+/// Header colour that matches [reportHealthLabelFor].
+Color reportHealthColorFor(AnalysisReport report) =>
+    reportHasActionableHigh(report)
+    ? _Lux.danger
+    : reportHealthColor(report.overallScore);
+
 /// Timeline bucket for a finding (homeowner-friendly).
 enum _TimelineBucket { today, days30, months6, months12 }
 
@@ -772,7 +793,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
     final report = _report;
     final allIssues = _orderedIssues;
     final issues = _visibleIssues;
-    final scoreColor = reportHealthColor(report.overallScore);
+    final scoreColor = reportHealthColorFor(report);
     final scoreCompare = _scoreComparison();
     final compareOther = scoreCompare == null
         ? null
@@ -1112,7 +1133,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
 
   /// House first, then a restrained health readout.
   Widget _buildPropertyHero(AnalysisReport report, Color scoreColor) {
-    final label = reportHealthLabel(report.overallScore);
+    final label = reportHealthLabelFor(report);
     final isDemo = report.analysisSource.toLowerCase().contains('demo');
     final marked = report.markedTwinZones;
     final width = MediaQuery.sizeOf(context).width;

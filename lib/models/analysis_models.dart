@@ -401,6 +401,19 @@ class AnalysisIssue {
         (key.contains('downspout') && !key.contains('paint'));
   }
 
+  /// Fascia or soffit damage named by the finding's own title.
+  ///
+  /// The title decides, not the location: Gemini often places a fascia
+  /// finding at a "roof corner" or "roof edge", and that location word must
+  /// not turn it into a roof-covering finding. Paint on fascia stays paint.
+  bool get isFasciaSoffitFinding {
+    final t = title.toLowerCase();
+    return (t.contains('fascia') || t.contains('soffit')) &&
+        !t.contains('paint') &&
+        !t.contains('peel') &&
+        !t.contains('coating');
+  }
+
   static bool _isPaintOrSidingFindingKey(String key) {
     return key.contains('paint') ||
         key.contains('peel') ||
@@ -692,6 +705,7 @@ class AnalysisIssue {
                 key.contains('drainage')))) {
       return 'Gutter / roof edge';
     }
+    if (isFasciaSoffitFinding) return 'Fascia / soffit';
     if (key.contains('roof') ||
         key.contains('shingle') ||
         key.contains('ridge')) {
@@ -880,6 +894,8 @@ class AnalysisIssue {
   /// Primary exterior material inferred from finding context.
   String get forensicAffectedMaterial {
     final key = '${title.toLowerCase()} ${location.toLowerCase()}';
+    // A fascia/soffit title wins over a "roof corner" location.
+    if (isFasciaSoffitFinding) return 'Wood trim / fascia';
     // Drainage first — "roof edge / gutters" must not become "Roof covering".
     if (isGroundDrainageFinding) {
       return 'Downspout outlet / grade';
@@ -954,7 +970,9 @@ class AnalysisIssue {
     final key = '${title.toLowerCase()} ${location.toLowerCase()}';
     // Assumed real-world span of the photo FOV (feet) by system.
     final double spanFt;
-    if (key.contains('roof') ||
+    if (isFasciaSoffitFinding) {
+      spanFt = 36;
+    } else if (key.contains('roof') ||
         key.contains('shingle') ||
         key.contains('ridge')) {
       spanFt = 32;
@@ -1171,12 +1189,13 @@ class AnalysisIssue {
         t.contains('patched') ||
         (t.contains('patch') && t.contains('board'));
     final isRoofSurface =
-        t.contains('shingle') ||
-        t.contains('ridge') ||
-        (t.contains('roof') &&
-            !t.contains('roof edge') &&
-            !isEaveGutterFinding &&
-            !isGroundDrainageFinding);
+        !isFasciaSoffitFinding &&
+        (t.contains('shingle') ||
+            t.contains('ridge') ||
+            (t.contains('roof') &&
+                !t.contains('roof edge') &&
+                !isEaveGutterFinding &&
+                !isGroundDrainageFinding));
     final isBrokenGlass =
         (t.contains('window') || t.contains('glass') || t.contains('glazing')) &&
         (t.contains('broken') ||
@@ -1243,6 +1262,9 @@ class AnalysisIssue {
         'Schedule a cladding pro if joints stay open or boards feel soft.',
       ];
     }
+    // Fascia/soffit by title before drainage and roof: Gemini often places it
+    // at a "roof corner" or "roof edge", which is where, not what.
+    if (isFasciaSoffitFinding) return _fasciaRepairSteps;
     if (isGroundDrainageFinding ||
         (t.contains('downspout') &&
             (t.contains('outlet') ||
@@ -1320,12 +1342,7 @@ class AnalysisIssue {
       ];
     }
     if (t.contains('fascia') || t.contains('soffit') || t.contains('rot')) {
-      return const [
-        'Probe soft boards with a screwdriver; mark full extent of rot.',
-        'Fix the water source (gutter leak, missing drip edge) first.',
-        'Replace rotten sections with primed exterior stock.',
-        'Paint to match; verify ventilation openings remain clear.',
-      ];
+      return _fasciaRepairSteps;
     }
     return const [
       'Document the area with clear, well-lit close-up photos.',
@@ -1334,6 +1351,13 @@ class AnalysisIssue {
       'Refinish and reseal; re-check after the next heavy rain.',
     ];
   }
+
+  static const _fasciaRepairSteps = [
+    'Probe soft boards with a screwdriver; mark full extent of rot.',
+    'Fix the water source (gutter leak, missing drip edge) first.',
+    'Replace rotten sections with primed exterior stock.',
+    'Paint to match; verify ventilation openings remain clear.',
+  ];
 
   /// Normalized highlight rect (0–1) for the surface-evidence photo overlay.
   ///
@@ -1361,6 +1385,10 @@ class AnalysisIssue {
     final key = '${title.toLowerCase()} ${location.toLowerCase()}';
     if (key.contains('chimney')) {
       return const Rect.fromLTWH(0.56, 0.04, 0.22, 0.20);
+    }
+    // Fascia/soffit by title before roof: "roof corner" is where, not what.
+    if (isFasciaSoffitFinding) {
+      return const Rect.fromLTWH(0.12, 0.20, 0.76, 0.08);
     }
     if (key.contains('roof') ||
         key.contains('ridge') ||
