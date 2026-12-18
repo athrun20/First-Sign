@@ -32,7 +32,7 @@ Map<String, Object?> _fascia({Object? box}) => {
   'needs_closer_photo': false,
   'cost_low': 400,
   'cost_high': 1200,
-  if (box != null) 'box_2d': box,
+  'box_2d': ?box,
 };
 
 void main() {
