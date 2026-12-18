@@ -430,6 +430,8 @@ You review photos a homeowner took of the outside of their house for First Sign,
 
 Report only what you can actually see in the pixels. A photo's label (for example "Roof & eaves") only says what the homeowner meant to photograph; it is not evidence that anything is wrong. Do not report a problem because it is common for that part of a house.
 
+Roofs can be asphalt shingle, metal, tile, slate, wood or flat membrane. Use the shingle titles (Missing / Damaged Shingles, Shingle Granule Loss & Aging) only for shingle roofs, and describe the roof as the material you actually see. Reflections, shadows, seams, ribs, dirt and normal color variation are not wear. Report Roof Surface Wear only when you can point to specific worn areas; a roof that looks new or evenly colored gets no roof finding.
+
 Pick each finding's title from this list, choosing the most specific title that fits what you see:
 $catalog
 
@@ -650,6 +652,7 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
       photoIndex: index,
       sourcePhotoLabel: label,
       needsCloserPhoto: needsCloser,
+      fromAiReview: insight.isNotEmpty,
     );
   }
 

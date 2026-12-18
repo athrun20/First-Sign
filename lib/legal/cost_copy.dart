@@ -13,6 +13,9 @@ abstract final class CostCopy {
   /// Shown when evidence is too weak to support a dollar range.
   static const withheld = 'Planning range withheld — weak photo evidence';
 
+  /// Shown when the AI was clear about a finding but gave no price for it.
+  static const notPriced = 'Not priced from photos';
+
   /// Footnote under report cards, PDFs, and quote summaries.
   static const footnote =
       'Ranges are screening ballparks for conversation only. A site visit sets real scope and price.';
