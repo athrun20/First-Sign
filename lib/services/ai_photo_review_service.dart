@@ -442,6 +442,8 @@ Severity:
 
 Confidence is 0 to 100 and should match how clearly the photo shows the problem. When something might be wrong but the photo is too dark, blurry or far away to judge, use "Limited Visibility — Closer Photo Needed" or set needs_closer_photo to true with confidence under 65, rather than guessing.
 
+For each finding, give box_2d: a rough box around the damage in the photo named by photo_number, as [ymin, xmin, ymax, xmax] with each value from 0 to 1000, measured from the top-left corner of that photo. Draw it around the damaged part itself, not the whole roof or wall. Leave box_2d out when you cannot point to one spot.
+
 Give a typical United States repair cost range in whole dollars for each finding (cost_low and cost_high), or 0 and 0 when it cannot be priced from photos.
 
 If none of the photos show the outside of a house, set shows_home_exterior to false and return no findings. A healthy house should get no findings; do not invent minor ones to fill the list. Report each kind of problem once, on the photo that shows it best.''';
@@ -491,6 +493,12 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
             },
             'confidence': {'type': 'integer'},
             'needs_closer_photo': {'type': 'boolean'},
+            'box_2d': {
+              'type': 'array',
+              'items': {'type': 'integer'},
+              'description':
+                  'Rough box around the damage in that photo: [ymin, xmin, ymax, xmax], each 0 to 1000. Omit when you cannot point to one spot.',
+            },
             'cost_low': {'type': 'integer'},
             'cost_high': {'type': 'integer'},
           },
@@ -640,6 +648,8 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
 
     final location = (item['location'] as String? ?? '').trim();
     final insight = (item['what_i_see'] as String? ?? '').trim();
+    // A box only means something on the photo it was drawn on.
+    final box = index == null ? null : boxFrom(item['box_2d']);
     return AnalysisIssue(
       title: title,
       location: location.isEmpty
@@ -652,8 +662,32 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
       photoIndex: index,
       sourcePhotoLabel: label,
       needsCloserPhoto: needsCloser,
+      highlightLeft: box?.left,
+      highlightTop: box?.top,
+      highlightWidth: box?.width,
+      highlightHeight: box?.height,
       fromAiReview: insight.isNotEmpty,
     );
+  }
+
+  /// Reads a `[ymin, xmin, ymax, xmax]` box on a 0–1000 scale into 0–1
+  /// fractions of the photo. Returns null for anything malformed, inverted or
+  /// too small to mark, so the app shows no highlight rather than a wrong one.
+  static ({double left, double top, double width, double height})? boxFrom(
+    Object? raw,
+  ) {
+    if (raw is! List || raw.length != 4) return null;
+    final v = <double>[];
+    for (final n in raw) {
+      if (n is! num) return null;
+      v.add(n.toDouble().clamp(0.0, 1000.0) / 1000);
+    }
+    final top = v[0];
+    final left = v[1];
+    final height = v[2] - top;
+    final width = v[3] - left;
+    if (width < 0.06 || height < 0.06) return null;
+    return (left: left, top: top, width: width, height: height);
   }
 
   /// Score and summary line from the findings, on the same scale and with

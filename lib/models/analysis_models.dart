@@ -171,6 +171,9 @@ class AnalysisIssue {
   /// are reserved for High-severity, high-confidence calls only.
   bool get shouldShowSurfaceHighlight {
     if (hasLocalizedHighlight) return true;
+    // The AI review says where it saw a problem; when it gives no box, the
+    // app does not guess a fixed zone that can land on the wrong spot.
+    if (fromAiReview) return false;
     if (needsCloserPhoto) return false;
     if (severity != 'High') return false;
     if (confidence < 86) return false;
@@ -809,12 +812,12 @@ class AnalysisIssue {
         key.contains('leaf')) {
       out.add('Plants near the house can hide or look like surface damage');
     }
-    if (key.contains('angle') ||
-        key.contains('oblique') ||
-        !hasLocalizedHighlight) {
+    // Only speak of a marked area when the photo actually shows one.
+    final zoneOnly = !hasLocalizedHighlight && shouldShowSurfaceHighlight;
+    if (key.contains('angle') || key.contains('oblique') || zoneOnly) {
       out.add('Camera angle — the marked area is an estimate, not a survey');
     }
-    if (!hasLocalizedHighlight) {
+    if (zoneOnly) {
       out.add('Rough area only — not a tight box around a clear object');
     }
     if (isGroundDrainageFinding &&
@@ -834,6 +837,12 @@ class AnalysisIssue {
   /// Short damage taxonomy for the forensic panel.
   String get forensicDamageType {
     final key = '${title.toLowerCase()} ${location.toLowerCase()}';
+    // Fascia/soffit by title: a location "at the gutter" is where, not what.
+    if (isFasciaSoffitFinding) {
+      return title.toLowerCase().contains('moisture')
+          ? 'Soft or rotting wood'
+          : 'Loose or damaged trim';
+    }
     if (key.contains('missing') && key.contains('shingle')) {
       return 'Missing or lifted shingles';
     }
@@ -1365,9 +1374,21 @@ class AnalysisIssue {
   /// when evidence is solid enough to justify a callout; otherwise empty.
   Rect get surfaceHighlight {
     if (hasLocalizedHighlight) {
+      final left = highlightLeft!.clamp(0.0, 0.94);
+      final top = highlightTop!.clamp(0.0, 0.94);
+      if (fromAiReview) {
+        // The AI's own box around the damage: keep its size, just keep it
+        // inside the photo.
+        return Rect.fromLTWH(
+          left,
+          top,
+          highlightWidth!.clamp(0.04, 1.0 - left),
+          highlightHeight!.clamp(0.04, 1.0 - top),
+        );
+      }
       return Rect.fromLTWH(
-        highlightLeft!.clamp(0.0, 0.94),
-        highlightTop!.clamp(0.0, 0.94),
+        left,
+        top,
         // Prefer compact Vision boxes — avoid full-elevation blobs on phones.
         highlightWidth!.clamp(0.04, 0.58),
         highlightHeight!.clamp(0.04, 0.44),
