@@ -98,6 +98,8 @@ flutter run --dart-define-from-file=formspree.env.json
 #    "AI_PHOTO_REVIEW_PROVIDER": "gemini"   # or "claude"
 ```
 
+A ready-made Gemini review server for Cloudflare Workers' free plan is in `server/gemini-review-worker.js`; the setup guide walks through it in the browser.
+
 When nothing is set, or the review can't be reached, the app uses Google Cloud Vision (if configured) and then the on-device check, as before.
 
 ### Optional: Google Cloud Vision (primary when configured)
@@ -164,6 +166,7 @@ CI runs analyze, test, and web build (see `.github/workflows/ci.yml`).
 - **Request a quote** emails contact details + a report summary via **Formspree** to the configured inbox, attempts a short **homeowner confirmation** email, and also saves a **local** contractor lead on this device  
 - Shared PDFs leave the device when you export them  
 - Optional Vision API (only if you pass a key) may send images to Google for that analysis  
+- With an AI photo review key or review server set, scan photos are sent to Gemini or Claude to be checked, and the in-app privacy text says so  
 - Screening tool only — not a licensed inspection  
 
 In the app: **Profile → Privacy & data**, or open route `/privacy`. Canonical strings live in `lib/legal/privacy_copy.dart`.

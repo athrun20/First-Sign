@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -520,6 +521,22 @@ void main() {
       expect(sent.url.toString(), 'https://example.test/review');
       expect(sent.headers.containsKey('x-goog-api-key'), isFalse);
       expect(jsonDecode(sent.body), contains('contents'));
+      // server/gemini-review-worker.js only passes on requests that start
+      // with First Sign's instructions and end with its answer format,
+      // checking the first and last 64 KB. Keep the body in that shape.
+      const window = 64 * 1024;
+      final start = sent.body.substring(0, min(window, sent.body.length));
+      final end = sent.body.substring(max(0, sent.body.length - window));
+      expect(start, startsWith('{"system_instruction"'));
+      expect(
+        start,
+        contains(
+          'You review photos a homeowner took of the outside of their house '
+          'for First Sign',
+        ),
+      );
+      expect(end, contains('"generationConfig"'));
+      expect(end, contains('"shows_home_exterior"'));
     });
 
     test(

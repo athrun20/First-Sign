@@ -62,21 +62,41 @@ If both keys are set, Claude is used unless you set `"AI_PHOTO_REVIEW_PROVIDER":
 
 ## Before you publish: use a review server
 
-A key built into an app can be pulled out of the installed app by anyone who downloads it, and they could then use up your free quota or spend money on your account. For a store release, put the key on a small server you control and point the app at it instead:
+A key built into an app can be pulled out of the installed app by anyone who downloads it, and they could then use up your free quota or spend money on your account. Before you release the app, put the key on a small server you control and point the app at it instead.
+
+This repo includes one: `server/gemini-review-worker.js`, for Cloudflare Workers. Cloudflare's free plan allows 100,000 requests a day, and each scan is one request. Everything below happens in a web browser; no command line is needed.
+
+### Set up the Gemini review server
+
+1. Make a free account at https://dash.cloudflare.com/sign-up.
+2. In the dashboard, open **Workers & Pages** and choose **Create**. Pick the **Hello World** starter, name it `first-sign-review`, and press **Deploy**. (Cloudflare sometimes renames buttons; look for the closest match.)
+3. Press **Edit code**. Delete everything in the editor, paste in the whole of `server/gemini-review-worker.js` from this repo, and press **Deploy**.
+4. Go back to the worker, open **Settings**, then **Variables and Secrets**, and press **Add**. Choose the type **Secret**, name it `GEMINI_API_KEY`, paste your Gemini key as the value, and save (press **Deploy** if asked). The key now lives only on Cloudflare.
+5. Copy the worker's address from its overview page. It looks like `https://first-sign-review.<your-name>.workers.dev`.
+6. In your local `formspree.env.json`, set these lines (add `/review` to the end of the address):
 
 ```json
-"ANTHROPIC_API_KEY": "",
 "GEMINI_API_KEY": "",
-"AI_PHOTO_REVIEW_URL": "https://your-server.example/review",
+"AI_PHOTO_REVIEW_URL": "https://first-sign-review.<your-name>.workers.dev/review",
 "AI_PHOTO_REVIEW_PROVIDER": "gemini"
 ```
 
-When `AI_PHOTO_REVIEW_URL` is set, the app sends the same request body to that address and sends no key. The server adds the key and passes the request on, then returns the response unchanged:
+7. Stop the app and run it again with `--dart-define-from-file=formspree.env.json`. A report should show the green "Checked by Gemini AI photo review" line. If it shows the red note instead, the reason in the note comes from the server or from Google.
 
-- **Gemini:** POST to `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent` with the header `x-goog-api-key: <your key>`.
-- **Claude:** POST to `https://api.anthropic.com/v1/messages` with the headers `x-api-key: <your key>`, `anthropic-version: 2026-10-21` and `anthropic-beta: server-side-fallback-2026-07-01`.
+`AI_PHOTO_REVIEW_PROVIDER` must be `gemini`: with no key in the app, the app can't tell which service the server talks to.
 
-Cloudflare Workers' free plan is enough to host this. It is also a good place to add a per-user or per-day limit so nobody can use up your quota or run up a bill.
+### What the server does
+
+- It accepts only POST requests to `/review` whose body starts with First Sign's instructions and ends with its answer format, up to 20 MB. Anything else gets an error and never reaches Google.
+- It adds your key and sends the request to Gemini (`gemini-3.6-flash` unless you set a `GEMINI_MODEL` text variable), trying the next Flash model if Google says a model is gone, and returns Google's answer unchanged.
+- The worker's address is public. Its checks stop it being used as a general Gemini relay, but someone who copied the app's request could still send photos to it and use up your daily limit. Watch the request count on the worker's overview page.
+- For a web version of the app, you can add a text variable `ALLOWED_ORIGIN` set to your site's address (for example `https://firstsign.example`) so other websites can't call it from a browser. Phone and desktop apps aren't affected.
+
+To test changes to the server code: `node --test server/gemini-review-worker.test.mjs`.
+
+### Claude through a server
+
+The included server is for Gemini. For Claude, a server does the same job: it adds the headers `x-api-key: <your key>`, `anthropic-version: 2026-10-21` and `anthropic-beta: server-side-fallback-2026-07-01`, POSTs the app's body unchanged to `https://api.anthropic.com/v1/messages`, and returns the response unchanged. Set `AI_PHOTO_REVIEW_PROVIDER` to `claude`.
 
 ## How it fits the app
 
