@@ -31,6 +31,10 @@ class SurfaceAttentionSample {
 
 enum SurfaceAttentionKind { none, pipeline, regionFallback }
 
+/// When a finding should be handled; drives the report's Recommended Timeline
+/// and each finding's priority line.
+enum FindingTimeframe { today, within30Days, within6Months, within12Months }
+
 /// Spatial attention for the Confidence tab.
 ///
 /// [pipeline] is a real map from analysis. [regionFallback] is an honest
@@ -749,16 +753,89 @@ class AnalysisIssue {
     return location;
   }
 
-  /// Recommended timeline based on severity.
-  String get surfaceTimeline {
+  /// When this finding should be handled. The report's Recommended Timeline
+  /// and the finding's priority line both read this, so they always agree.
+  FindingTimeframe get timeframe {
     switch (severity) {
       case 'High':
-        return 'Address within 1–2 weeks';
+        return needsCloserPhoto || confidence >= 85
+            ? FindingTimeframe.today
+            : FindingTimeframe.within30Days;
       case 'Medium':
-        return 'Schedule within 30–60 days';
+        return FindingTimeframe.within6Months;
       default:
-        return 'Plan into next maintenance cycle';
+        return FindingTimeframe.within12Months;
     }
+  }
+
+  /// Priority wording, matching the timeline bucket from [timeframe].
+  String get surfaceTimeline {
+    switch (timeframe) {
+      case FindingTimeframe.today:
+        return needsCloserPhoto
+            ? 'Check now with a closer photo'
+            : 'Address now';
+      case FindingTimeframe.within30Days:
+        return 'Address within 1–2 weeks';
+      case FindingTimeframe.within6Months:
+        return 'Plan within 6 months';
+      case FindingTimeframe.within12Months:
+        return 'Bundle with yearly maintenance';
+    }
+  }
+
+  /// Fire, smoke or burned-through damage ("Fire / Smoke Damage").
+  bool get isFireDamageFinding {
+    final t = title.toLowerCase();
+    return t.contains('fire') || t.contains('smoke');
+  }
+
+  /// Siding the AI describes as torn, loose, hanging, missing, warped or
+  /// melted rather than cracked. "Cracked / Damaged Siding" is the only
+  /// title for both, so the AI's own words decide which it is.
+  bool get isTornSidingFinding {
+    if (!fromAiReview) return false;
+    if (!title.toLowerCase().contains('damaged siding')) return false;
+    final s = insight.toLowerCase();
+    if (s.contains('crack')) return false;
+    const words = [
+      'torn',
+      'tear',
+      'ripped',
+      'hanging',
+      'missing',
+      'loose',
+      'detached',
+      'pulled off',
+      'blown off',
+      'fallen',
+      'warp',
+      'buckl',
+      'melt',
+    ];
+    return words.any(s.contains);
+  }
+
+  /// Material named in the AI's own description, when it names one.
+  String? get _materialFromInsight {
+    if (!fromAiReview) return null;
+    final s = insight.toLowerCase();
+    if (s.contains('vinyl')) return 'Vinyl siding';
+    if (s.contains('fiber cement') ||
+        s.contains('fiber-cement') ||
+        s.contains('hardie')) {
+      return 'Fiber-cement cladding';
+    }
+    if (s.contains('stucco')) return 'Stucco / EIFS';
+    if (s.contains('brick') || s.contains('masonry')) {
+      return 'Masonry / brick';
+    }
+    if (s.contains('wood siding') ||
+        s.contains('clapboard') ||
+        s.contains('cedar')) {
+      return 'Wood siding';
+    }
+    return null;
   }
 
   // ── Forensic Surface Evidence (premium analysis panel) ───────────────────
@@ -843,6 +920,10 @@ class AnalysisIssue {
           ? 'Soft or rotting wood'
           : 'Loose or damaged trim';
     }
+    if (isFireDamageFinding) return 'Fire / smoke damage';
+    // The AI said torn or hanging, not cracked: "crack" in the title is not
+    // what it saw.
+    if (isTornSidingFinding) return 'Torn, loose or missing siding';
     if (key.contains('missing') && key.contains('shingle')) {
       return 'Missing or lifted shingles';
     }
@@ -905,6 +986,12 @@ class AnalysisIssue {
     final key = '${title.toLowerCase()} ${location.toLowerCase()}';
     // A fascia/soffit title wins over a "roof corner" location.
     if (isFasciaSoffitFinding) return 'Wood trim / fascia';
+    // A window title wins over a "side wall" location.
+    final t = title.toLowerCase();
+    if (t.contains('window') || t.contains('glass')) return 'Window assembly';
+    if (isFireDamageFinding) {
+      return _materialFromInsight ?? 'Fire-damaged materials';
+    }
     // Drainage first — "roof edge / gutters" must not become "Roof covering".
     if (isGroundDrainageFinding) {
       return 'Downspout outlet / grade';
@@ -939,7 +1026,7 @@ class AnalysisIssue {
     if (key.contains('siding') ||
         key.contains('paint') ||
         key.contains('wall')) {
-      return 'Exterior cladding';
+      return _materialFromInsight ?? 'Exterior cladding';
     }
     if (key.contains('window') || key.contains('glass')) {
       return 'Window assembly';
@@ -1212,6 +1299,8 @@ class AnalysisIssue {
             t.contains('damaged window') ||
             t.contains('damaged glass'));
 
+    if (isFireDamageFinding) return _fireRepairSteps;
+
     // Broken glazing — not cladding board repairs.
     if (isBrokenGlass) {
       return const [
@@ -1221,6 +1310,7 @@ class AnalysisIssue {
         'Check the frame and seals for damage that let the pane fail.',
       ];
     }
+    if (isTornSidingFinding) return _tornSidingRepairSteps;
 
     // Paint / coating first — location may say "eaves" without being drainage.
     if (isPaint && !isEaveGutterFinding && !isGroundDrainageFinding) {
@@ -1360,6 +1450,20 @@ class AnalysisIssue {
       'Refinish and reseal; re-check after the next heavy rain.',
     ];
   }
+
+  static const _fireRepairSteps = [
+    'Stay out of and away from burned areas until a pro says they are safe.',
+    'Cover open roof and wall areas to keep rain out of the framing.',
+    'Photograph everything and contact your insurer before cleanup or repairs.',
+    'Have a fire restoration contractor or structural engineer check the framing.',
+  ];
+
+  static const _tornSidingRepairSteps = [
+    'Keep people clear of loose or hanging siding that could fall in wind.',
+    'Cover exposed sheathing or framing before the next rain.',
+    'Replace torn, missing or warped courses rather than refastening damaged pieces.',
+    'Check the wall behind for wet sheathing or insulation while it is open.',
+  ];
 
   static const _fasciaRepairSteps = [
     'Probe soft boards with a screwdriver; mark full extent of rot.',

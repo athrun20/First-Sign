@@ -182,6 +182,8 @@ class AiPhotoReviewService {
     'Window & Opening Inspection':
         'Window or door that looks worn and should be checked, no clear failure.',
     'Broken / Damaged Window Glass': 'Cracked, broken or boarded-up glass.',
+    'Fire / Smoke Damage':
+        'Charring, soot, melted siding, or roof or walls burned through or open to the sky.',
     'Metal Corrosion / Rust Staining':
         'Rust on metal parts, rust streaks running down a surface.',
     'Vegetation Encroaching on Structure':
@@ -432,11 +434,13 @@ Report only what you can actually see in the pixels. A photo's label (for exampl
 
 Roofs can be asphalt shingle, metal, tile, slate, wood or flat membrane. Use the shingle titles (Missing / Damaged Shingles, Shingle Granule Loss & Aging) only for shingle roofs, and describe the roof as the material you actually see. Reflections, shadows, seams, ribs, dirt and normal color variation are not wear. Report Roof Surface Wear only when you can point to specific worn areas; a roof that looks new or evenly colored gets no roof finding.
 
+Fire damage is its own finding. When you see charring, soot, melted or burned siding, or a roof or wall burned through or open to the sky, report Fire / Smoke Damage as High and say plainly in what_i_see that it is fire damage. A roof that is gone or open to the sky is High even when no shingles are visible.
+
 Pick each finding's title from this list, choosing the most specific title that fits what you see:
 $catalog
 
 Severity:
-- High: active damage that can let water in or get worse quickly (missing shingles, broken glass, a large foundation crack, a gutter pulled off).
+- High: active damage that can let water in or get worse quickly (missing shingles, broken glass, a large foundation crack, a gutter pulled off, fire damage).
 - Medium: a real problem to fix this season.
 - Low: wear to watch or plan for.
 

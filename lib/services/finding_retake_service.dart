@@ -205,7 +205,18 @@ class FindingRetakeService {
         photo.contains('outlet') ||
         photo.contains('grade') ||
         photo.contains('discharge');
-    return (locGrade && photoRoof) || (locRoof && photoGrade);
+    // A window or wall finding in a "Roof & eaves" photo: the slot name says
+    // where the photo was filed, not where the damage is.
+    final locWallOrOpening = !locRoof &&
+        !locGrade &&
+        (loc.contains('window') ||
+            loc.contains('wall') ||
+            loc.contains('siding') ||
+            loc.contains('door') ||
+            loc.contains('stair'));
+    return (locGrade && photoRoof) ||
+        (locRoof && photoGrade) ||
+        (locWallOrOpening && photoRoof);
   }
 
   static AnalysisIssue rebindIssue({
