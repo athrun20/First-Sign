@@ -105,15 +105,16 @@ Color reportHealthColorFor(AnalysisReport report) =>
 /// Timeline bucket for a finding (homeowner-friendly).
 enum _TimelineBucket { today, days30, months6, months12 }
 
+/// Same rule as the finding's priority line ([AnalysisIssue.timeframe]).
 _TimelineBucket _bucketForIssue(AnalysisIssue issue) {
-  switch (issue.severity) {
-    case 'High':
-      return issue.needsCloserPhoto || issue.confidence >= 85
-          ? _TimelineBucket.today
-          : _TimelineBucket.days30;
-    case 'Medium':
+  switch (issue.timeframe) {
+    case FindingTimeframe.today:
+      return _TimelineBucket.today;
+    case FindingTimeframe.within30Days:
+      return _TimelineBucket.days30;
+    case FindingTimeframe.within6Months:
       return _TimelineBucket.months6;
-    default:
+    case FindingTimeframe.within12Months:
       return _TimelineBucket.months12;
   }
 }
