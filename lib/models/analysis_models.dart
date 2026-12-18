@@ -129,6 +129,11 @@ class AnalysisIssue {
   /// Null or empty → Confidence tab uses a region-concentrated fallback.
   final List<SurfaceAttentionSample>? attentionSamples;
 
+  /// True when an AI model that looked at the photo wrote this finding, so
+  /// [insight] is the model's own description of what it saw. The evidence
+  /// sheet then shows those words instead of stock cues for the title.
+  final bool fromAiReview;
+
   const AnalysisIssue({
     required this.title,
     required this.location,
@@ -144,6 +149,7 @@ class AnalysisIssue {
     this.highlightWidth,
     this.highlightHeight,
     this.attentionSamples,
+    this.fromAiReview = false,
   });
 
   /// True when a usable Vision (or refined) box is stored.
@@ -175,9 +181,16 @@ class AnalysisIssue {
   ///
   /// Weak-evidence findings withhold a dollar range so reports stay trustworthy.
   String get planningCostLabel {
-    if (CostCopy.isWithheldRange(cost)) return CostCopy.withheld;
+    if (CostCopy.isWithheldRange(cost)) return _noRangeLabel;
     return CostCopy.labeled(cost);
   }
+
+  /// What to say when there is no dollar range. An AI finding the model was
+  /// sure of, but could not price from photos, is not "weak evidence".
+  String get _noRangeLabel =>
+      fromAiReview && !needsCloserPhoto && confidence >= 65
+      ? CostCopy.notPriced
+      : CostCopy.withheld;
 
   String get sourcePhotoDisplay {
     if (sourcePhotoLabel.trim().isNotEmpty) return sourcePhotoLabel.trim();
@@ -268,11 +281,15 @@ class AnalysisIssue {
         lower.contains('closer photo needed')) {
       return 'Need a clearer close-up';
     }
-    if (lower.contains('roof surface wear') ||
-        (lower.contains('roof') &&
-            lower.contains('possible impact') &&
-            !lower.contains('gutter'))) {
+    // Dents or bruises that could be hail: worth calling possible damage.
+    if (lower.contains('roof') &&
+        lower.contains('possible impact') &&
+        !lower.contains('gutter')) {
       return 'Possible roof surface damage';
+    }
+    // General weathering is wear, not damage.
+    if (lower.contains('roof surface wear')) {
+      return 'Roof surface wear';
     }
     if (lower.contains('granule') &&
         (lower.contains('roof') || lower.contains('shingle'))) {
@@ -297,9 +314,9 @@ class AnalysisIssue {
 
   /// Compact planning-range chip (directional only — not a bid).
   String get shortPlanningRange {
-    if (CostCopy.isWithheldRange(cost)) return CostCopy.withheld;
+    if (CostCopy.isWithheldRange(cost)) return _noRangeLabel;
     final cleaned = CostCopy.stripDecorations(cost);
-    return cleaned.isEmpty ? CostCopy.withheld : cleaned;
+    return cleaned.isEmpty ? _noRangeLabel : cleaned;
   }
 
   /// Plain-language finding name for story sentences.
@@ -617,6 +634,7 @@ class AnalysisIssue {
     List<SurfaceAttentionSample>? attentionSamples,
     bool clearHighlight = false,
     bool clearAttention = false,
+    bool? fromAiReview,
   }) {
     return AnalysisIssue(
       title: title ?? this.title,
@@ -641,6 +659,7 @@ class AnalysisIssue {
       attentionSamples: clearAttention
           ? null
           : (attentionSamples ?? this.attentionSamples),
+      fromAiReview: fromAiReview ?? this.fromAiReview,
     );
   }
 
@@ -996,6 +1015,10 @@ class AnalysisIssue {
   ///
   /// Phrased as observable photo evidence — not internal model claims.
   List<String> get forensicVisualCues {
+    // An AI finding comes with the model's own description ([insight]);
+    // stock cues for the title could describe things it never saw, such as
+    // shingles on a metal roof.
+    if (fromAiReview && insight.trim().isNotEmpty) return const [];
     final key = '${title.toLowerCase()} ${location.toLowerCase()}';
     final cues = <String>[];
     // Paint / cladding BEFORE bare "eave" matches — paint locations often say
@@ -1103,6 +1126,16 @@ class AnalysisIssue {
   /// Short enough to scan in the evidence sheet — retake / repair details live
   /// in their own sections below.
   String get forensicAiReasoning {
+    if (fromAiReview && insight.trim().isNotEmpty) {
+      final said = insight.trim();
+      final sentence = RegExp(r'[.!?]$').hasMatch(said) ? said : '$said.';
+      final base =
+          '$sentence Photo screening only — not an inspection of hidden structure.';
+      if (forensicConfidenceTitle == 'Limited Visibility' || needsCloserPhoto) {
+        return '$base $forensicRetakeAngleHint';
+      }
+      return base;
+    }
     final cues = forensicVisualCues.take(2).join(', and ').toLowerCase();
     final kind = forensicDamageType.toLowerCase();
     final material = forensicAffectedMaterial.toLowerCase();
@@ -1376,6 +1409,7 @@ class AnalysisIssue {
       highlightWidth: (json['highlightWidth'] as num?)?.toDouble(),
       highlightHeight: (json['highlightHeight'] as num?)?.toDouble(),
       attentionSamples: _attentionFromJson(json['attentionSamples']),
+      fromAiReview: json['fromAiReview'] as bool? ?? false,
     );
   }
 
@@ -1393,6 +1427,7 @@ class AnalysisIssue {
     if (highlightTop != null) 'highlightTop': highlightTop,
     if (highlightWidth != null) 'highlightWidth': highlightWidth,
     if (highlightHeight != null) 'highlightHeight': highlightHeight,
+    if (fromAiReview) 'fromAiReview': true,
     if (attentionSamples != null && attentionSamples!.isNotEmpty)
       'attentionSamples': [
         for (final s in attentionSamples!) s.toJson(),

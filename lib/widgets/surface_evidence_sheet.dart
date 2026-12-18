@@ -1527,22 +1527,32 @@ class _ExplainableAiCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('Visual evidence', style: _subhead),
-                  if (attentionLinkNote != null) ...[
-                    const SizedBox(height: 6),
-                    Text(attentionLinkNote!, style: _Fx.mutedStyle(size: 12)),
-                  ],
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final cue in issue.forensicVisualCues.take(4))
-                        _EvidenceChip(label: cue),
+                  // AI findings carry the model's own words in the reasoning
+                  // below, so stock cue chips are left out for them.
+                  if (issue.forensicVisualCues.isNotEmpty) ...[
+                    Text('Visual evidence', style: _subhead),
+                    if (attentionLinkNote != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        attentionLinkNote!,
+                        style: _Fx.mutedStyle(size: 12),
+                      ),
                     ],
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final cue in issue.forensicVisualCues.take(4))
+                          _EvidenceChip(label: cue),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                  Text(
+                    issue.fromAiReview ? 'What the AI saw' : 'Why this conclusion',
+                    style: _subhead,
                   ),
-                  const SizedBox(height: 16),
-                  Text('Why this conclusion', style: _subhead),
                   const SizedBox(height: 8),
                   Text(
                     issue.forensicAiReasoning,
