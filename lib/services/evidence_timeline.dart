@@ -152,11 +152,12 @@ class EvidenceTimelinePairing {
       return false;
     }
 
+    // Photos from two different slots (Front vs Roof) are not the same
+    // surface, whatever words the findings share.
     if (currentPhoto != null &&
         currentPhoto.slotId != null &&
-        priorPhoto.slotId != null &&
-        currentPhoto.slotId == priorPhoto.slotId) {
-      return true;
+        priorPhoto.slotId != null) {
+      return currentPhoto.slotId == priorPhoto.slotId;
     }
     if (current.twinZone != TwinZone.none &&
         current.twinZone == prior.twinZone) {
@@ -170,6 +171,13 @@ class EvidenceTimelinePairing {
     if (_gradeish(a) && _gradeish(b)) return true;
     return false;
   }
+
+  /// True when both photos are known to come from the same capture slot.
+  /// Only then is comparing the size of the marked area meaningful.
+  static bool isSameSlot(CapturePhoto? currentPhoto, SavedPhoto priorPhoto) =>
+      currentPhoto?.slotId != null &&
+      priorPhoto.slotId != null &&
+      currentPhoto!.slotId == priorPhoto.slotId;
 
   static bool _roofish(String c) =>
       c.contains('roof') ||
