@@ -545,7 +545,10 @@ class AnalysisIssue {
     final first = steps.isEmpty ? '' : steps.first.trim();
     if (first.isNotEmpty) {
       return switch (severity) {
-        'High' => 'Consider addressing this soon: $first',
+        'High' =>
+          timeframe == FindingTimeframe.today
+              ? 'Address now: $first'
+              : 'Consider addressing this soon: $first',
         'Medium' => 'Plan this with seasonal exterior work: $first',
         _ => 'Monitor and bundle when convenient: $first',
       };
@@ -1678,6 +1681,14 @@ class AnalysisReport {
         : photoCount <= 3
         ? '$photoCount-photo coverage (partial elevations)'
         : '$photoCount-photo multi-angle coverage';
+    if (issues.any(
+      (i) =>
+          i.isFireDamageFinding &&
+          i.severity == 'High' &&
+          !i.needsCloserPhoto,
+    )) {
+      return 'Major fire damage shows in these photos ($engine, $coverage). Have a fire restoration contractor or structural engineer assess the house before planning other repairs.';
+    }
     if (s >= 92) {
       return 'This $engine pass scores in the strong range with $coverage. Visible systems look serviceable from the angles provided — still not a licensed inspection.';
     }

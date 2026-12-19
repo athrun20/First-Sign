@@ -607,19 +607,22 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
     }
 
     final raw = (answer['findings'] as List?) ?? const [];
-    final byTitle = <String, AnalysisIssue>{};
+    // One finding per title per photo: the same kind of damage on two
+    // photos (fire on the front and at a window) is two findings.
+    final byTitleAndPhoto = <String, AnalysisIssue>{};
     for (final item in raw.whereType<Map>()) {
       final issue = _toIssue(item, photos, photoCount);
       if (issue == null) continue;
-      final existing = byTitle[issue.title];
+      final key = '${issue.title}|${issue.photoIndex}';
+      final existing = byTitleAndPhoto[key];
       if (existing == null ||
           _rank(issue.severity) > _rank(existing.severity) ||
           (_rank(issue.severity) == _rank(existing.severity) &&
               issue.confidence > existing.confidence)) {
-        byTitle[issue.title] = issue;
+        byTitleAndPhoto[key] = issue;
       }
     }
-    return buildReport(byTitle.values.toList(), photoCount, source);
+    return buildReport(byTitleAndPhoto.values.toList(), photoCount, source);
   }
 
   /// Some models wrap JSON in a ```json fence even when asked not to.
@@ -728,7 +731,11 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
     }
     final high = seen['High'] ?? 0;
     final medium = seen['Medium'] ?? 0;
-    if (high >= 2) {
+    final majorFire = ordered.any(isMajorFireFinding);
+    if (majorFire) {
+      // A burned-out house is not "one item to fix": it scores Poor.
+      score = min(score, fireScoreCap.toDouble());
+    } else if (high >= 2) {
       score = min(score, 60);
     } else if (high == 1) {
       score = min(score, 76);
@@ -745,6 +752,9 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
       label = photoCount == 1
           ? 'Good — No elevated defects from this single angle (screening)'
           : 'Excellent — Photos suggest a strong exterior (screening)';
+    } else if (majorFire) {
+      label =
+          'Poor — Major fire damage; have a pro assess the house before other repairs (screening)';
     } else if (onlyLimited) {
       label =
           'Limited visibility — retake in better light for a confident screening';
@@ -769,6 +779,15 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
       photoCount: photoCount,
     );
   }
+
+  /// Highest score a report with major fire damage can show.
+  static const int fireScoreCap = 40;
+
+  /// A clear, high-severity fire finding (not one that needs a closer photo).
+  static bool isMajorFireFinding(AnalysisIssue issue) =>
+      issue.isFireDamageFinding &&
+      issue.severity == 'High' &&
+      !issue.needsCloserPhoto;
 
   static String _repairRange(List<AnalysisIssue> issues) {
     if (issues.isEmpty) return '\$0';
