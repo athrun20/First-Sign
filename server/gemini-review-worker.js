@@ -44,6 +44,9 @@ const REQUIRED_START = [
 const REQUIRED_END = ['"generationConfig"', '"shows_home_exterior"'];
 const CHECK_BYTES = 64 * 1024;
 
+// Google's answers for an overloaded or failing model.
+const BUSY_STATUSES = new Set([500, 502, 503, 504]);
+
 export default {
   async fetch(request, env) {
     const cors = corsHeaders(env);
@@ -102,7 +105,10 @@ export default {
         },
         body,
       });
-      if (upstream.status !== 404) break;
+      // Missing (404) or busy (5xx): try the next model before giving up.
+      if (upstream.status !== 404 && !BUSY_STATUSES.has(upstream.status)) {
+        break;
+      }
     }
 
     // Return Gemini's answer (or error) unchanged, so the app can read it.

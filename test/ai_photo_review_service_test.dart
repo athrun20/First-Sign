@@ -273,6 +273,8 @@ void main() {
         apiKey: 'sk-ant-test',
         client: MockClient((_) async => http.Response('down', 503)),
         prepareImage: (b) async => b,
+        // Still busy after both retries: falls back as before.
+        busyRetryDelays: const [Duration.zero, Duration.zero],
       ),
     );
     expect(svc.hasAiPhotoReview, isTrue);
