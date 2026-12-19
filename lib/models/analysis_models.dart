@@ -819,6 +819,27 @@ class AnalysisIssue {
     return words.any(s.contains);
   }
 
+  /// Roof covering that is not shingles, from the title or the AI's own
+  /// words: "Roof tiles", "Slate roof" or "Metal roofing". Null for shingle
+  /// roofs or when nothing says.
+  String? get roofTypeFromWords {
+    final t = title.toLowerCase();
+    if (!t.contains('roof') || isFasciaSoffitFinding) return null;
+    final words = '$t ${fromAiReview ? insight.toLowerCase() : ''}';
+    if (words.contains('shingle')) return null;
+    if (words.contains('slate')) return 'Slate roof';
+    if (words.contains('metal panel') ||
+        words.contains('metal roof') ||
+        words.contains('standing seam')) {
+      return 'Metal roofing';
+    }
+    if (words.contains('tile')) return 'Roof tiles';
+    return null;
+  }
+
+  /// A tile, slate or metal roof finding, which must not get shingle wording.
+  bool get isNonShingleRoofFinding => roofTypeFromWords != null;
+
   /// Material named in the AI's own description, when it names one.
   String? get _materialFromInsight {
     if (!fromAiReview) return null;
@@ -924,6 +945,22 @@ class AnalysisIssue {
           : 'Loose or damaged trim';
     }
     if (isFireDamageFinding) return 'Fire / smoke damage';
+    if (isNonShingleRoofFinding) {
+      final s = '${title.toLowerCase()} ${insight.toLowerCase()}';
+      final broken = const [
+        'broken',
+        'missing',
+        'crack',
+        'slipped',
+        'displaced',
+        'lifted',
+        'loose',
+      ].any(s.contains);
+      if (!broken) return 'Worn roof covering';
+      return roofTypeFromWords == 'Metal roofing'
+          ? 'Damaged or missing metal panels'
+          : 'Broken or missing roof tiles';
+    }
     // The AI said torn or hanging, not cracked: "crack" in the title is not
     // what it saw.
     if (isTornSidingFinding) return 'Torn, loose or missing siding';
@@ -1006,6 +1043,8 @@ class AnalysisIssue {
         key.contains('drainage')) {
       return 'Gutter / downspout';
     }
+    final roofType = roofTypeFromWords;
+    if (roofType != null) return roofType;
     if (key.contains('shingle') || key.contains('asphalt')) {
       return 'Asphalt shingle';
     }
@@ -1062,6 +1101,9 @@ class AnalysisIssue {
   ///
   /// Screening estimate only — not a surveyed measurement.
   String get forensicEstimatedSize {
+    // An AI box shows where the damage is, not how big it is: the photo's
+    // real-world width is unknown, so no square-foot guess.
+    if (fromAiReview) return 'Not measured from photos';
     final r = surfaceHighlight;
     if (r == Rect.zero || !shouldShowSurfaceHighlight) {
       return 'Not measured — retake for scale';
@@ -1367,6 +1409,12 @@ class AnalysisIssue {
     // Fascia/soffit by title before drainage and roof: Gemini often places it
     // at a "roof corner" or "roof edge", which is where, not what.
     if (isFasciaSoffitFinding) return _fasciaRepairSteps;
+    // Tile, slate and metal roofs: no shingle, tab or pipe-boot steps.
+    if (isNonShingleRoofFinding) {
+      return roofTypeFromWords == 'Metal roofing'
+          ? _metalRoofRepairSteps
+          : _tileRoofRepairSteps;
+    }
     if (isGroundDrainageFinding ||
         (t.contains('downspout') &&
             (t.contains('outlet') ||
@@ -1453,6 +1501,20 @@ class AnalysisIssue {
       'Refinish and reseal; re-check after the next heavy rain.',
     ];
   }
+
+  static const _tileRoofRepairSteps = [
+    'Keep clear below the eaves; loose tiles can slide off.',
+    'Have a roofer replace broken or missing tiles with matching ones.',
+    'Check the battens and underlayment where tiles are missing for water damage.',
+    'Tarp the open area if rain is coming before the repair.',
+  ];
+
+  static const _metalRoofRepairSteps = [
+    'Keep clear below loose or lifted panels in wind.',
+    'Have a roofer refasten or replace damaged panels and failed fasteners.',
+    'Check seams, flashing and the deck under lifted panels for water.',
+    'Tarp the open area if rain is coming before the repair.',
+  ];
 
   static const _fireRepairSteps = [
     'Stay out of and away from burned areas until a pro says they are safe.',
