@@ -76,6 +76,18 @@ test("rejects other requests without calling Google", async () => {
   assert.equal(nokey.status, 401);
   assert.equal(calls.length, 0);
 });
+test("tries next model when one is busy, and returns the last answer if all are", async () => {
+  calls.length = 0;
+  mockFetch((url) => url.includes("gemini-3.6-flash") ? new Response('{"error":{"code":503,"message":"overloaded"}}', { status: 503 }) : ok());
+  const r = await worker.fetch(req("/review", { method: "POST", body }), env);
+  assert.equal(r.status, 200);
+  assert.equal(calls.length, 2);
+  calls.length = 0;
+  mockFetch(() => new Response('{"error":{"code":503,"message":"overloaded"}}', { status: 503 }));
+  const all = await worker.fetch(req("/review", { method: "POST", body }), env);
+  assert.equal(all.status, 503);
+  assert.equal(calls.length, 3);
+});
 test("tries next model on 404, passes Google errors through", async () => {
   calls.length = 0;
   mockFetch((url) => url.includes("gemini-old") ? new Response('{"error":{"code":404,"message":"not found"}}', { status: 404 }) : ok());

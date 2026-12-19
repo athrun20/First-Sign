@@ -50,6 +50,7 @@ class AiPhotoReviewService {
     http.Client? client,
     Future<Uint8List> Function(Uint8List bytes)? prepareImage,
     this.timeout = const Duration(seconds: 120),
+    this.busyRetryDelays = const [Duration(seconds: 3), Duration(seconds: 8)],
   }) : apiKey = _clean(
          apiKey ?? const String.fromEnvironment('ANTHROPIC_API_KEY'),
        ),
@@ -103,6 +104,14 @@ class AiPhotoReviewService {
   final String _providerSetting;
   final String _modelSetting;
   final Duration timeout;
+
+  /// Waits before each extra try when the AI service is busy (5xx). One
+  /// entry per retry; empty means no retries.
+  final List<Duration> busyRetryDelays;
+
+  /// Status codes that mean the service is overloaded or failing for now.
+  static bool isBusyStatus(int code) =>
+      code == 500 || code == 502 || code == 503 || code == 504;
   http.Client? _client;
   final Future<Uint8List> Function(Uint8List bytes) _prepareImage;
 
@@ -262,14 +271,25 @@ class AiPhotoReviewService {
     }
 
     Future<http.Response> send(Map<String, Object?> b) async {
-      try {
-        return await _http
-            .post(uri, headers: headers, body: jsonEncode(b))
-            .timeout(timeout);
-      } catch (e) {
-        throw AiPhotoReviewException(
-          'The app could not reach the AI service ($e)',
-        );
+      final encoded = jsonEncode(b);
+      for (var attempt = 0; ; attempt++) {
+        final http.Response r;
+        try {
+          r = await _http
+              .post(uri, headers: headers, body: encoded)
+              .timeout(timeout);
+        } catch (e) {
+          throw AiPhotoReviewException(
+            'The app could not reach the AI service ($e)',
+          );
+        }
+        // A busy service often answers a few seconds later; try again
+        // before falling back to the older on-device check.
+        if (!isBusyStatus(r.statusCode) ||
+            attempt >= busyRetryDelays.length) {
+          return r;
+        }
+        await Future<void>.delayed(busyRetryDelays[attempt]);
       }
     }
 
@@ -436,6 +456,8 @@ Roofs can be asphalt shingle, metal, tile, slate, wood or flat membrane. Use the
 
 Fire damage is its own finding. When you see charring, soot, melted or burned siding, or a roof or wall burned through or open to the sky, report Fire / Smoke Damage as High and say plainly in what_i_see that it is fire damage. A roof that is gone or open to the sky is High even when no shingles are visible.
 
+Before listing findings, write photo_notes: one short line for each photo, in order, saying what damage you see in that photo or "no damage seen". Then make sure every damage you noted has a finding.
+
 Report each separately damaged spot as its own finding, even when one cause such as a fire explains several. For example, burned siding on the front and a broken window on another wall are two findings, each with its own photo_number.
 
 Pick each finding's title from this list, choosing the most specific title that fits what you see:
@@ -464,9 +486,15 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
   static Map<String, Object?> get responseSchema => {
     'type': 'object',
     'additionalProperties': false,
-    'required': ['shows_home_exterior', 'findings'],
+    'required': ['shows_home_exterior', 'photo_notes', 'findings'],
     'properties': {
       'shows_home_exterior': {'type': 'boolean'},
+      'photo_notes': {
+        'type': 'array',
+        'items': {'type': 'string'},
+        'description':
+            'One short line per photo, in order: the damage you see in it, or "no damage seen".',
+      },
       'findings': {
         'type': 'array',
         'items': {
