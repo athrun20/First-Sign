@@ -436,6 +436,8 @@ Roofs can be asphalt shingle, metal, tile, slate, wood or flat membrane. Use the
 
 Fire damage is its own finding. When you see charring, soot, melted or burned siding, or a roof or wall burned through or open to the sky, report Fire / Smoke Damage as High and say plainly in what_i_see that it is fire damage. A roof that is gone or open to the sky is High even when no shingles are visible.
 
+Report each separately damaged spot as its own finding, even when one cause such as a fire explains several. For example, burned siding on the front and a broken window on another wall are two findings, each with its own photo_number.
+
 Pick each finding's title from this list, choosing the most specific title that fits what you see:
 $catalog
 

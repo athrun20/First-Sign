@@ -1843,8 +1843,21 @@ class AnalysisReport {
     return issues.where((i) => i.severity != 'Low').length;
   }
 
+  /// Findings due today that are clear enough to act on.
+  int get actNowCount => issues
+      .where(
+        (i) => i.timeframe == FindingTimeframe.today && !i.needsCloserPhoto,
+      )
+      .length;
+
   /// Compact "what matters" line under the score — not a second findings list.
   String get monitorContextLine {
+    final urgent = actNowCount;
+    if (urgent > 0) {
+      return urgent == 1
+          ? '1 area needs action now'
+          : '$urgent areas need action now';
+    }
     if (highCount + mediumCount == 0) {
       return issues.isEmpty ? 'No areas to monitor' : 'Minor notes only';
     }
@@ -1854,6 +1867,7 @@ class AnalysisReport {
 
   /// Calm trust line for the Home Health hero.
   String get photoTrustLine {
+    if (actNowCount > 0) return 'Act now · Based on the photos provided';
     if (highCount == 0) {
       return 'No urgent concerns detected · Based on the photos provided';
     }

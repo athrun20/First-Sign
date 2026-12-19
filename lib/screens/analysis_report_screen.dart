@@ -135,7 +135,7 @@ String _bucketTitle(_TimelineBucket b) {
 String _bucketHint(_TimelineBucket b) {
   switch (b) {
     case _TimelineBucket.today:
-      return 'Look closely or take a closer photo';
+      return 'Act now, or take a closer photo if unsure';
     case _TimelineBucket.days30:
       return 'Schedule a look this month';
     case _TimelineBucket.months6:
@@ -349,10 +349,11 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
       return null;
     }
 
-    final areaDelta = _highlightAreaDelta(
-      issue.surfaceHighlight,
-      match.surfaceHighlight,
-    );
+    // A change in marked area only means something on the same photo slot.
+    final areaDelta =
+        EvidenceTimelinePairing.isSameSlot(currentPhoto, priorSaved)
+        ? _highlightAreaDelta(issue.surfaceHighlight, match.surfaceHighlight)
+        : null;
 
     final d = prior.createdAt;
     final priorDate = '${d.month}/${d.day}/${d.year.toString().substring(2)}';
