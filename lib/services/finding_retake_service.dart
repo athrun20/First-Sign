@@ -90,6 +90,7 @@ class FindingRetakeService {
     final kept = <AnalysisIssue>[];
     for (final issue in issues) {
       if (_isDrainageFinding(issue) &&
+          _aiReviewPhoto(issue, photos) == null &&
           !photos.any((p) => photoSupportsIssue(issue, p))) {
         continue;
       }
@@ -250,6 +251,12 @@ class FindingRetakeService {
   }) {
     if (photos.isEmpty) return null;
 
+    // The AI review looked at the pixels and named the photo it saw the
+    // damage in. Location words ("roof line") must not move it to another
+    // slot, which would also drop the AI's box.
+    final aiPhoto = _aiReviewPhoto(issue, photos);
+    if (aiPhoto != null) return aiPhoto;
+
     photos = [
       for (final p in photos)
         if (!looksNonExteriorPhoto(p)) p,
@@ -335,6 +342,19 @@ class FindingRetakeService {
             (key.contains('water') ||
                 key.contains('wet') ||
                 key.contains('drain')));
+  }
+
+  /// The photo an AI-review finding names, when it is in [photos].
+  static CapturePhoto? _aiReviewPhoto(
+    AnalysisIssue issue,
+    List<CapturePhoto> photos,
+  ) {
+    final index = issue.photoIndex;
+    if (!issue.fromAiReview || index == null) return null;
+    for (final p in photos) {
+      if (p.index == index) return p;
+    }
+    return null;
   }
 
   static bool _isRoofFinding(AnalysisIssue issue) {
