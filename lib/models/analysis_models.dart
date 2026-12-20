@@ -557,7 +557,7 @@ class AnalysisIssue {
       'High' =>
         'A qualified exterior pro can confirm this from the photo evidence.',
       'Medium' =>
-        'Worth planning this season. Photo screening only — confirm on-site.',
+        'Worth planning this season. Confirm on-site before booking work.',
       _ => 'No rush. Recheck after weather or with routine maintenance.',
     };
   }
@@ -906,9 +906,8 @@ class AnalysisIssue {
             key.contains('clog'))) {
       out.add('Ground-level photo — not proof of a clogged roof gutter');
     }
-    if (out.isEmpty) {
-      out.add('Photo screening only — not a full inspection');
-    }
+    // Nothing specific limits this one: say nothing rather than repeat the
+    // report's screening notice.
     // De-dupe, cap.
     final seen = <String>{};
     return out.where(seen.add).take(4).toList();
@@ -1246,8 +1245,7 @@ class AnalysisIssue {
     if (fromAiReview && insight.trim().isNotEmpty) {
       final said = insight.trim();
       final sentence = RegExp(r'[.!?]$').hasMatch(said) ? said : '$said.';
-      final base =
-          '$sentence Photo screening only — not an inspection of hidden structure.';
+      final base = sentence;
       if (forensicConfidenceTitle == 'Limited Visibility' || needsCloserPhoto) {
         return '$base $forensicRetakeAngleHint';
       }
@@ -1807,6 +1805,10 @@ class AnalysisReport {
         : 'Checked by $aiReviewProvider AI photo review · $model';
   }
 
+  /// The checked-by line without the model id, for homeowners.
+  String get checkedByShortLine =>
+      usedAiReview ? 'Checked by $aiReviewProvider AI photo review' : '';
+
   /// True when the report source indicates Google Cloud Vision was used.
   bool get usedCloudVision {
     final s = analysisSource.toLowerCase();
@@ -1863,6 +1865,30 @@ class AnalysisReport {
     }
     final n = monitorAreaCount;
     return n == 1 ? '1 area to monitor' : '$n areas to monitor';
+  }
+
+  /// One plain sentence for the top of the report that names what needs
+  /// doing: "Act now: Broken window glass and Fire / smoke damage."
+  String get heroVerdict {
+    final ordered = issuesByPriority;
+    if (ordered.isEmpty) return 'Nothing stood out in these photos.';
+    final now = ordered
+        .where(
+          (i) => i.timeframe == FindingTimeframe.today && !i.needsCloserPhoto,
+        )
+        .toList();
+    final names = [
+      for (final i in now.isNotEmpty ? now : ordered) i.homeownerTitle,
+    ];
+    final more = names.length - 2;
+    final joined = switch (names.length) {
+      1 => names[0],
+      2 => '${names[0]} and ${names[1]}',
+      _ => '${names[0]}, ${names[1]} and $more more',
+    };
+    if (now.isNotEmpty) return 'Act now: $joined.';
+    if (highCount + mediumCount == 0) return 'Minor notes only: $joined.';
+    return 'Worth planning: $joined.';
   }
 
   /// Calm trust line for the Home Health hero.
