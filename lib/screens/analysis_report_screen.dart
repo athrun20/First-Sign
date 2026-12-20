@@ -1,12 +1,12 @@
 import 'dart:async' show unawaited;
 import 'dart:math' show max;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../legal/cost_copy.dart';
-import '../legal/privacy_copy.dart';
 import '../models/analysis_models.dart';
 import '../models/capture_models.dart';
 import '../models/saved_report.dart';
@@ -908,7 +908,12 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
             physics: const BouncingScrollPhysics(
               parent: AlwaysScrollableScrollPhysics(),
             ),
-            child: Column(
+            child: Center(
+              child: ConstrainedBox(
+                // Phones fill the width; on a computer the report stays a
+                // readable column instead of stretching across the screen.
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (_retakeBanner != null) ...[
@@ -943,7 +948,10 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                 ],
                 if (report.usedAiReview) ...[
                   const SizedBox(height: 12),
-                  _reveal(_statsFade, _buildCheckedByLine(report.checkedByLine)),
+                  _reveal(
+                    _statsFade,
+                    _buildCheckedByLine(report.checkedByShortLine),
+                  ),
                 ],
                 if (report.isSinglePhotoScan) ...[
                   const SizedBox(height: 12),
@@ -1005,18 +1013,19 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                       _buildFindingCard(issue, globalIndex + 1),
                     );
                   }),
-                // Timeline
-                if (allIssues.isNotEmpty) ...[
+                // Evidence photos
+                if (_photos.isNotEmpty) ...[
+                  const SizedBox(height: 28),
+                  _reveal(_severityFade, _buildPhotoGallery()),
+                ],
+                // Timeline: only when findings fall in more than one bucket.
+                // With one bucket it would just repeat the cards above.
+                if (_timelineAddsSomething(allIssues)) ...[
                   const SizedBox(height: 28),
                   _reveal(
                     _severityFade,
                     _buildTimelineSection(allIssues, globalIndexByIssue),
                   ),
-                ],
-                // Evidence photos
-                if (_photos.isNotEmpty) ...[
-                  const SizedBox(height: 28),
-                  _reveal(_severityFade, _buildPhotoGallery()),
                 ],
                 // Planning range — subordinate
                 const SizedBox(height: 22),
@@ -1028,6 +1037,8 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                 const SizedBox(height: 24),
                 _reveal(_footerFade, _buildActionBar()),
               ],
+                ),
+              ),
             ),
           ),
           if (_reanalyzing)
@@ -1151,7 +1162,11 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
     final isDemo = report.analysisSource.toLowerCase().contains('demo');
     final marked = report.markedTwinZones;
     final width = MediaQuery.sizeOf(context).width;
-    final twinSize = (width - 56).clamp(248.0, 318.0);
+    // The house is a filter by area now, not the headline, so it is smaller.
+    final twinSize = (width - 56).clamp(180.0, 220.0);
+    final ordered = _orderedIssues;
+    final worst = ordered.isEmpty ? null : ordered.first;
+    final worstPhoto = worst == null ? null : _photoForIssue(worst);
     final cueZones = <TwinZone>[
       TwinZone.roof,
       TwinZone.siding,
@@ -1186,26 +1201,101 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
       ),
       child: Column(
         children: [
-          Text(
-            isDemo ? 'Demo · Your home' : 'Your home',
-            style: GoogleFonts.inter(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: _Lux.muted,
-              letterSpacing: 0.6,
-            ),
+          // The answer first: score, what needs doing, and the photo that
+          // shows the worst of it.
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isDemo ? 'Demo · Your home' : 'Your home',
+                      style: GoogleFonts.inter(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: _Lux.muted,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: '${report.overallScore}',
+                            style: GoogleFonts.inter(
+                              fontSize: 40,
+                              fontWeight: FontWeight.w700,
+                              color: _Lux.charcoal,
+                              letterSpacing: -1.2,
+                              height: 1.0,
+                            ),
+                          ),
+                          TextSpan(
+                            text: '  ',
+                            style: GoogleFonts.inter(fontSize: 18),
+                          ),
+                          TextSpan(
+                            text: label,
+                            style: GoogleFonts.inter(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w700,
+                              color: scoreColor,
+                              letterSpacing: -0.35,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      report.heroVerdict,
+                      key: const Key('report-verdict'),
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.inter(
+                        fontSize: 15,
+                        height: 1.4,
+                        fontWeight: FontWeight.w600,
+                        color: _Lux.charcoalMid,
+                        letterSpacing: -0.15,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      AnalysisReport.screeningBadge,
+                      style: GoogleFonts.inter(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: _Lux.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (worst != null && worstPhoto != null) ...[
+                const SizedBox(width: 14),
+                _heroWorstPhoto(worst, worstPhoto),
+              ],
+            ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 16),
+          Divider(height: 1, color: _Lux.border.withValues(alpha: 0.8)),
+          const SizedBox(height: 12),
           DigitalTwinHouse(
             size: twinSize,
             selectedZone: _selectedZone,
             onZoneSelected: _onTwinZoneSelected,
-            autoRotate: _selectedZone == TwinZone.none,
+            autoRotate: false,
             showMarkers: marked.isNotEmpty,
             markedZones: marked,
+            zoneLevels: _zoneLevels(ordered),
+            pins: _pinsFor(ordered),
           ),
           if (_selectedZone == TwinZone.none) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Text(
               TwinZoneCopy.tapHelper,
               key: const Key('twin-tap-helper'),
@@ -1224,86 +1314,103 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
             runSpacing: 8,
             alignment: WrapAlignment.center,
             children: [
-              for (final z in cueZones) _zoneCueChip(z, marked.contains(z)),
+              for (final z in cueZones)
+                _zoneCueChip(
+                  z,
+                  marked.contains(z),
+                  dotColor: _zoneLevels(ordered)[z]?.color,
+                ),
             ],
           ),
+          if (ordered.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _twinLegend(),
+          ],
           if (_selectedZone != TwinZone.none) ...[
             const SizedBox(height: 12),
             _twinFindingBridge(zoneFindings),
           ],
-          const SizedBox(height: 18),
-          Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: '${report.overallScore}',
-                  style: GoogleFonts.inter(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w600,
-                    color: _Lux.charcoal,
-                    letterSpacing: -0.8,
-                    height: 1.05,
-                  ),
-                ),
-                TextSpan(
-                  text: '  ·  ',
-                  style: GoogleFonts.inter(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w500,
-                    color: _Lux.muted,
-                  ),
-                ),
-                TextSpan(
-                  text: label,
-                  style: GoogleFonts.inter(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
-                    color: scoreColor,
-                    letterSpacing: -0.35,
-                  ),
-                ),
-              ],
-            ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 6),
-          Text(
-            report.monitorContextLine,
-            textAlign: TextAlign.center,
-            style: GoogleFonts.inter(
-              fontSize: 14.5,
-              fontWeight: FontWeight.w500,
-              color: _Lux.charcoalMid,
-              letterSpacing: -0.15,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            report.photoTrustLine,
-            textAlign: TextAlign.center,
-            style: GoogleFonts.inter(
-              fontSize: 13,
-              height: 1.4,
-              fontWeight: FontWeight.w500,
-              color: _Lux.body,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            AnalysisReport.screeningBadge,
-            textAlign: TextAlign.center,
-            style: GoogleFonts.inter(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w500,
-              color: _Lux.muted,
-            ),
-          ),
         ],
       ),
     );
   }
 
-  Widget _zoneCueChip(TwinZone zone, bool hasFinding) {
+  /// What the house colours mean.
+  Widget _twinLegend() {
+    Widget item(Color c, String label, {bool outline = false}) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: outline ? Colors.white : c,
+            shape: BoxShape.circle,
+            border: Border.all(color: c, width: outline ? 1.5 : 0),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: GoogleFonts.inter(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: _Lux.body,
+          ),
+        ),
+      ],
+    );
+    return Wrap(
+      key: const Key('twin-legend'),
+      alignment: WrapAlignment.center,
+      spacing: 16,
+      runSpacing: 6,
+      children: [
+        item(twinActNowColor, 'Act now'),
+        item(twinWatchColor, 'Watch'),
+        item(twinFineColor, 'Looks fine', outline: true),
+      ],
+    );
+  }
+
+  /// The photo behind the top finding, beside the score. Tapping it opens
+  /// that finding's evidence.
+  Widget _heroWorstPhoto(AnalysisIssue issue, CapturePhoto photo) {
+    final size = MediaQuery.sizeOf(context).width < 360 ? 84.0 : 104.0;
+    return Semantics(
+      button: true,
+      label: 'Photo of ${issue.homeownerTitle}',
+      child: Material(
+        key: const Key('report-worst-photo'),
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () {
+            _highlightZoneForIssue(issue);
+            _openSurfaceEvidence(issue, issueIndex: 0);
+          },
+          borderRadius: BorderRadius.circular(18),
+          child: Ink(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: _severityColor(issue.severity).withValues(alpha: 0.6),
+                width: 2,
+              ),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: PhotoThumb(photo: photo.file),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// [dotColor] matches the area's shade on the house when it has one.
+  Widget _zoneCueChip(TwinZone zone, bool hasFinding, {Color? dotColor}) {
     final selected = _selectedZone == zone;
     return Material(
       color: Colors.transparent,
@@ -1343,7 +1450,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                   height: 6,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: selected ? Colors.white : _Lux.gold,
+                    color: selected ? Colors.white : (dotColor ?? _Lux.gold),
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -1557,8 +1664,76 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
     );
   }
 
+  /// "Act now" only for a finding to handle today that needs no closer
+  /// photo; everything else is "Watch". The house diagram, its legend and
+  /// the card accents all use this.
+  TwinLevel _levelFor(AnalysisIssue issue) =>
+      issue.timeframe == FindingTimeframe.today && !issue.needsCloserPhoto
+      ? TwinLevel.actNow
+      : TwinLevel.watch;
+
+  Color _urgencyColor(AnalysisIssue issue) => _levelFor(issue).color;
+
+  /// Worst level per area, for shading the house.
+  Map<TwinZone, TwinLevel> _zoneLevels(List<AnalysisIssue> issues) {
+    final out = <TwinZone, TwinLevel>{};
+    for (final i in issues) {
+      final z = i.twinZone;
+      if (z == TwinZone.none) continue;
+      final l = _levelFor(i);
+      if (out[z] != TwinLevel.actNow) out[z] = l;
+    }
+    return out;
+  }
+
+  final Map<int, GlobalKey> _cardKeys = {};
+  GlobalKey _cardKey(int number) =>
+      _cardKeys.putIfAbsent(number, () => GlobalKey(debugLabel: 'card-$number'));
+
+  /// A pin tap scrolls to that finding's card, showing all findings first
+  /// if an area filter would hide it.
+  void _scrollToCard(int number) {
+    if (_selectedZone != TwinZone.none) {
+      setState(() => _selectedZone = TwinZone.none);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _cardKeys[number]?.currentContext;
+      if (ctx == null || !ctx.mounted) return;
+      unawaited(
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 380),
+          curve: Curves.easeOutCubic,
+          alignment: 0.08,
+        ),
+      );
+    });
+  }
+
+  List<TwinPin> _pinsFor(List<AnalysisIssue> ordered) => [
+    for (final (i, issue) in ordered.indexed)
+      if (issue.twinZone != TwinZone.none)
+        TwinPin(
+          number: i + 1,
+          zone: issue.twinZone,
+          level: _levelFor(issue),
+          onTap: () => _scrollToCard(i + 1),
+        ),
+  ];
+
+  /// Confidence is shown on a card only when it is low enough to matter.
+  static const _showConfidenceBelow = 80;
+
   Widget _buildFindingCard(AnalysisIssue issue, int index) {
-    final sevColor = _severityColor(issue.severity);
+    final accent = _urgencyColor(issue);
+    final photo = _photoForIssue(issue);
+    final loc = issue.location.trim();
+    final lowerLoc = loc.toLowerCase();
+    final where = loc.isEmpty ||
+            lowerLoc == 'general area' ||
+            lowerLoc == 'capture set'
+        ? issue.shortLocation
+        : loc;
     final slotLabel = FindingRetakeService.slotCoachLabel(
       _slotForIssue(issue),
     ).toLowerCase();
@@ -1571,6 +1746,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
         _selectedZone != TwinZone.none && issue.twinZone == _selectedZone;
 
     return Material(
+      key: _cardKey(index),
       color: Colors.transparent,
       child: InkWell(
         onTap: () {
@@ -1598,42 +1774,81 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
             children: [
               Container(
                 height: 3,
-                color: sevColor.withValues(alpha: 0.85),
+                color: accent.withValues(alpha: 0.85),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(18, 16, 16, 14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      issue.homeownerTitle,
-                      softWrap: true,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.inter(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 16.5,
-                        color: _Lux.charcoal,
-                        height: 1.28,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      issue.shortLocation,
-                      softWrap: true,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.inter(
-                        color: _Lux.muted,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                      ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (photo != null) ...[
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: SizedBox(
+                                  key: const Key('finding-card-photo'),
+                                  width: 64,
+                                  height: 64,
+                                  child: PhotoThumb(photo: photo.file),
+                                ),
+                              ),
+                              Positioned(
+                                left: -6,
+                                top: -6,
+                                child: _numberBadge(index, accent),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(width: 12),
+                        ] else ...[
+                          _numberBadge(index, accent),
+                          const SizedBox(width: 10),
+                        ],
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                issue.homeownerTitle,
+                                softWrap: true,
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 16.5,
+                                  color: _Lux.charcoal,
+                                  height: 1.28,
+                                  letterSpacing: -0.3,
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                where,
+                                softWrap: true,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  color: _Lux.body,
+                                  fontSize: 12.5,
+                                  height: 1.35,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 10),
                     Text(
                       [
-                        '${issue.confidence}% confidence',
+                        if (issue.confidence < _showConfidenceBelow)
+                          '${issue.confidence}% sure',
                         issue.planningCostLabel,
                         if (issue.needsCloserPhoto) 'Closer photo helps',
                       ].join('  ·  '),
@@ -1679,12 +1894,12 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                             onPressed: _reanalyzing
                                 ? null
                                 : () => _retakeForIssue(issue),
-                            style: _findingActionButtonStyle(_Lux.muted),
+                            style: _findingActionButtonStyle(_Lux.body),
                             child: Text(
                               'Retake',
                               maxLines: 1,
                               style: GoogleFonts.inter(
-                                fontSize: 12,
+                                fontSize: 13,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
@@ -1694,12 +1909,12 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                           onPressed: markedWrong
                               ? null
                               : () => _markFindingWrong(issue),
-                          style: _findingActionButtonStyle(_Lux.muted),
+                          style: _findingActionButtonStyle(_Lux.body),
                           child: Text(
                             markedWrong ? 'Flagged' : 'Looks wrong',
                             maxLines: 1,
                             style: GoogleFonts.inter(
-                              fontSize: 12,
+                              fontSize: 13,
                               fontWeight: FontWeight.w500,
                             ),
                           ),
@@ -1716,15 +1931,44 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
     );
   }
 
+  /// The finding's number, matching its pin on the house.
+  Widget _numberBadge(int number, Color color) {
+    return Container(
+      key: ValueKey('card-number-$number'),
+      width: 22,
+      height: 22,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: color,
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white, width: 2),
+      ),
+      child: Text(
+        '$number',
+        style: GoogleFonts.inter(
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+          color: Colors.white,
+          height: 1,
+        ),
+      ),
+    );
+  }
+
   ButtonStyle _findingActionButtonStyle(Color foreground) {
     return TextButton.styleFrom(
       foregroundColor: foreground,
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       visualDensity: VisualDensity.compact,
       minimumSize: Size.zero,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     );
   }
+
+  /// The timeline is worth showing only when findings fall in two or more
+  /// buckets; otherwise it repeats the finding cards with empty rows.
+  bool _timelineAddsSomething(List<AnalysisIssue> issues) =>
+      {for (final i in issues) _bucketForIssue(i)}.length > 1;
 
   Widget _buildTimelineSection(
     List<AnalysisIssue> issues,
@@ -1751,7 +1995,8 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
           ),
         ),
         const SizedBox(height: 14),
-        for (final b in _TimelineBucket.values) ...[
+        for (final b in _TimelineBucket.values)
+          if (buckets[b]!.isNotEmpty) ...[
           _timelineRow(
             bucket: b,
             items: buckets[b]!,
@@ -2030,30 +2275,10 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
             ),
           ),
           const SizedBox(height: 6),
+          // One line is enough: the screening notice sits at the top of the
+          // report and in the footer.
           Text(
             withheld ? CostCopy.footnote : CostCopy.inlineNote,
-            style: GoogleFonts.inter(
-              fontSize: 12,
-              color: _Lux.muted,
-              fontWeight: FontWeight.w500,
-              height: 1.4,
-            ),
-          ),
-          if (!withheld) ...[
-            const SizedBox(height: 6),
-            Text(
-              CostCopy.footnote,
-              style: GoogleFonts.inter(
-                fontSize: 12,
-                color: _Lux.muted,
-                fontWeight: FontWeight.w500,
-                height: 1.4,
-              ),
-            ),
-          ],
-          const SizedBox(height: 6),
-          Text(
-            PrivacyCopy.screeningReminder,
             style: GoogleFonts.inter(
               fontSize: 12,
               color: _Lux.muted,
@@ -2264,7 +2489,9 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
     final quoteReady = QuoteSubmitConfig.isConfigured;
     return Column(
       children: [
-        if (!quoteReady) ...[
+        // A note for whoever builds the app, not for homeowners: shown only
+        // in debug builds.
+        if (!quoteReady && kDebugMode) ...[
           Container(
             width: double.infinity,
             margin: const EdgeInsets.only(bottom: 12),

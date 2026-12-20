@@ -9,6 +9,33 @@ import '../theme/app_lux.dart';
 
 export '../models/twin_zone.dart';
 
+/// How urgent the worst finding on an area is, for the house diagram.
+enum TwinLevel { actNow, watch }
+
+/// Diagram colours, shared with the legend and the finding cards.
+const twinActNowColor = Color(0xFFB91C1C);
+const twinWatchColor = Color(0xFFD97706);
+const twinFineColor = Color(0xFFCBD5E1);
+
+extension TwinLevelColor on TwinLevel {
+  Color get color => this == TwinLevel.actNow ? twinActNowColor : twinWatchColor;
+}
+
+/// One numbered pin on the house: finding [number] on [zone].
+class TwinPin {
+  const TwinPin({
+    required this.number,
+    required this.zone,
+    required this.level,
+    this.onTap,
+  });
+
+  final int number;
+  final TwinZone zone;
+  final TwinLevel level;
+  final VoidCallback? onTap;
+}
+
 /// Premium living AI digital twin — Vision Pro / Tesla-class aesthetic.
 ///
 /// Clean materials, holographic analysis overlay, soft motion, and zone taps
@@ -24,6 +51,8 @@ class DigitalTwinHouse extends StatefulWidget {
     this.showMarkers = true,
     this.compact = false,
     this.markedZones = const {},
+    this.zoneLevels,
+    this.pins = const [],
   });
 
   final double size;
@@ -36,6 +65,16 @@ class DigitalTwinHouse extends StatefulWidget {
 
   /// Zones that have findings — pulse amber/red when [showMarkers] is true.
   final Set<TwinZone> markedZones;
+
+  /// Diagram mode when set: each listed area is shaded by how urgent its
+  /// worst finding is, the house holds still, and the decorative scan lines,
+  /// network dots and pulses are left out so every mark means something.
+  final Map<TwinZone, TwinLevel>? zoneLevels;
+
+  /// Numbered pins, one per finding, drawn on their area (diagram mode).
+  final List<TwinPin> pins;
+
+  bool get isDiagram => zoneLevels != null;
 
   @override
   State<DigitalTwinHouse> createState() => _DigitalTwinHouseState();
@@ -144,11 +183,20 @@ class _DigitalTwinHouseState extends State<DigitalTwinHouse>
         // Ease yaw through a soft curve so the 5–10° sway feels organic.
         final yawT = Curves.easeInOut.transform(_yaw.value);
         final yaw = (yawT * 2 - 1) * 0.14; // ≈ ±8°
-        final floatY = math.sin(_float.value * math.pi) * -5.5;
+        final floatY = widget.isDiagram
+            ? 0.0
+            : math.sin(_float.value * math.pi) * -5.5;
         final camY = -2 + widget.scrollProgress * 10 + floatY;
         final scale = 1.0 - widget.scrollProgress * 0.025;
 
-        return GestureDetector(
+        final transform = Matrix4.identity()
+          ..setEntry(3, 2, 0.00085)
+          ..translateByDouble(0.0, camY, 0.0, 1.0)
+          ..scaleByDouble(scale, scale, scale, 1.0)
+          ..rotateY(yaw + widget.scrollProgress * 0.06)
+          ..rotateX(0.12 + widget.scrollProgress * 0.04);
+
+        final house = GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapDown: widget.onZoneSelected == null
               ? null
@@ -170,12 +218,7 @@ class _DigitalTwinHouseState extends State<DigitalTwinHouse>
                 // Soft floating model + subtle perspective
                 Transform(
                   alignment: Alignment.center,
-                  transform: Matrix4.identity()
-                    ..setEntry(3, 2, 0.00085)
-                    ..translateByDouble(0.0, camY, 0.0, 1.0)
-                    ..scaleByDouble(scale, scale, scale, 1.0)
-                    ..rotateY(yaw + widget.scrollProgress * 0.06)
-                    ..rotateX(0.12 + widget.scrollProgress * 0.04),
+                  transform: transform,
                   child: CustomPaint(
                     size: Size(s * 0.94, s * 0.94),
                     painter: _LivingTwinPainter(
@@ -186,6 +229,10 @@ class _DigitalTwinHouseState extends State<DigitalTwinHouse>
                       scroll: widget.scrollProgress,
                       showMarkers: widget.showMarkers,
                       markedZones: widget.markedZones,
+                      zoneLevels: widget.zoneLevels,
+                      windowFindings: widget.pins
+                          .where((p) => p.zone == TwinZone.windows)
+                          .length,
                     ),
                   ),
                 ),
@@ -194,7 +241,99 @@ class _DigitalTwinHouseState extends State<DigitalTwinHouse>
             ),
           ),
         );
+        if (widget.pins.isEmpty) return house;
+        return SizedBox(
+          width: s,
+          height: s,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              house,
+              for (final (i, pin) in widget.pins.indexed)
+                _buildPin(pin, _pinPosition(pin, i, s, transform)),
+            ],
+          ),
+        );
       },
+    );
+  }
+
+  /// Where a pin sits, in this widget's coordinates. The anchor is on the
+  /// pin's area in painter space, moved by the same transform as the house.
+  Offset _pinPosition(TwinPin pin, int i, double s, Matrix4 transform) {
+    final p = s * 0.94;
+    final o = (s - p) / 2;
+    final cx = p / 2;
+    final cy = p / 2 + p * 0.02;
+    final u = p * 0.195;
+    // Earlier pins on the same area, so several pins sit side by side.
+    final nth = widget.pins
+        .take(i)
+        .where((q) => q.zone == pin.zone)
+        .length;
+    final Offset anchor;
+    switch (pin.zone) {
+      case TwinZone.roof:
+        anchor = Offset(cx - u * 0.45 + nth * u * 0.42, cy - u * 0.95);
+      case TwinZone.windows:
+        // One pin per window, in order; extra pins stack beside the second.
+        final base = nth == 0
+            ? Offset(cx - u * 0.50, cy - u * 0.10)
+            : Offset(cx + u * 0.36, cy - u * 0.10);
+        anchor = base.translate(nth > 1 ? (nth - 1) * u * 0.42 : 0, 0);
+      case TwinZone.gutters:
+        anchor = Offset(cx + u * 1.05 - nth * u * 0.42, cy - u * 0.52);
+      case TwinZone.foundation:
+        anchor = Offset(cx - u * 0.40 + nth * u * 0.42, cy + u * 1.12);
+      case TwinZone.siding:
+      case TwinZone.none:
+        anchor = Offset(cx - u * 0.80 + nth * u * 0.42, cy + u * 0.48);
+    }
+    final center = Offset(s / 2, s / 2);
+    final rel = Offset(o, o) + anchor - center;
+    return MatrixUtils.transformPoint(transform, rel) + center;
+  }
+
+  Widget _buildPin(TwinPin pin, Offset at) {
+    const d = 24.0;
+    return Positioned(
+      left: at.dx - d / 2,
+      top: at.dy - d / 2,
+      child: Semantics(
+        button: pin.onTap != null,
+        label: 'Finding ${pin.number}',
+        child: GestureDetector(
+          key: ValueKey('twin-pin-${pin.number}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: pin.onTap,
+          child: Container(
+            width: d,
+            height: d,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: pin.level.color,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 2),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF0F172A).withValues(alpha: 0.25),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Text(
+              '${pin.number}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                height: 1,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -327,6 +466,8 @@ class _LivingTwinPainter extends CustomPainter {
     required this.scroll,
     required this.showMarkers,
     this.markedZones = const {},
+    this.zoneLevels,
+    this.windowFindings = 0,
   });
 
   final TwinZone selected;
@@ -336,6 +477,12 @@ class _LivingTwinPainter extends CustomPainter {
   final double scroll;
   final bool showMarkers;
   final Set<TwinZone> markedZones;
+  final Map<TwinZone, TwinLevel>? zoneLevels;
+
+  /// How many window findings there are, so only that many windows shade.
+  final int windowFindings;
+
+  bool get _diagram => zoneLevels != null;
 
   // Cool premium materials (Vision Pro / Tesla calm tech)
   static const _bodyHi = Color(0xFFF8FAFC);
@@ -357,7 +504,10 @@ class _LivingTwinPainter extends CustomPainter {
   static const _issueAmber = Color(0xFFF59E0B);
   static const _issueRed = Color(0xFFEF4444);
 
-  bool _marked(TwinZone z) => showMarkers && markedZones.contains(z);
+  // In diagram mode areas are shaded by [zoneLevels] instead of the old
+  // fixed red/amber pulses.
+  bool _marked(TwinZone z) =>
+      !_diagram && showMarkers && markedZones.contains(z);
 
   Color _accentFor(TwinZone zone) {
     if (_marked(zone)) {
@@ -391,11 +541,19 @@ class _LivingTwinPainter extends CustomPainter {
 
     // ── Solid house (premium materials) ───────────────────────────────────
     _paintFoundation(canvas, geo);
+    _shadeZone(canvas, geo, TwinZone.foundation);
     _paintBody(canvas, geo);
+    _shadeZone(canvas, geo, TwinZone.siding);
     _paintWindows(canvas, geo);
+    _shadeZone(canvas, geo, TwinZone.windows);
     _paintDoor(canvas, geo);
     _paintRoof(canvas, geo);
+    _shadeZone(canvas, geo, TwinZone.roof);
     _paintGutters(canvas, geo);
+    _shadeZone(canvas, geo, TwinZone.gutters);
+
+    // Diagram mode: only marks that mean something.
+    if (_diagram) return;
 
     // ── Holographic wireframe overlay ─────────────────────────────────────
     _paintHoloWireframe(canvas, geo);
@@ -408,6 +566,65 @@ class _LivingTwinPainter extends CustomPainter {
 
     // ── Finding zone pulses (no heavy markers) ────────────────────────────
     _paintFindingPulses(canvas, geo);
+  }
+
+  /// Shades a whole area by how urgent its worst finding is (diagram mode).
+  void _shadeZone(Canvas canvas, _HouseGeo g, TwinZone zone) {
+    final level = zoneLevels?[zone];
+    if (level == null) return;
+    final c = level.color;
+    final fill = Paint()..color = c.withValues(alpha: 0.42);
+    final edge = Paint()
+      ..color = c.withValues(alpha: 0.95)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeJoin = StrokeJoin.round;
+    switch (zone) {
+      case TwinZone.roof:
+        canvas.drawPath(g.roofMass, fill);
+        canvas.drawPath(g.roofFront, fill);
+        canvas.drawPath(g.roofFront, edge);
+      case TwinZone.siding:
+        canvas.drawRRect(g.body, fill..color = c.withValues(alpha: 0.24));
+        canvas.drawPath(g.depthFace, fill);
+        canvas.drawRRect(g.body, edge);
+      case TwinZone.windows:
+        final centers = [
+          Offset(g.cx - g.u * 0.50, g.cy - g.u * 0.10),
+          Offset(g.cx + g.u * 0.36, g.cy - g.u * 0.10),
+        ];
+        // Shade as many windows as there are window findings, not both.
+        final n = windowFindings.clamp(1, 2);
+        for (final wc in centers.take(n)) {
+          final r = RRect.fromRectAndRadius(
+            Rect.fromCenter(center: wc, width: g.u * 0.40, height: g.u * 0.48),
+            const Radius.circular(3.2),
+          );
+          canvas.drawRRect(r, fill..color = c.withValues(alpha: 0.62));
+          canvas.drawRRect(r, edge);
+        }
+      case TwinZone.gutters:
+        final y = g.cy - g.u * 0.52;
+        final line = Paint()
+          ..color = c
+          ..strokeWidth = 4
+          ..strokeCap = StrokeCap.round;
+        canvas.drawLine(
+          Offset(g.cx - g.u * 1.22, y),
+          Offset(g.cx + g.u * 1.22, y),
+          line,
+        );
+        canvas.drawLine(
+          Offset(g.cx + g.u * 1.16, y),
+          Offset(g.cx + g.u * 1.20, g.cy + g.u * 1.05),
+          line..strokeWidth = 3,
+        );
+      case TwinZone.foundation:
+        canvas.drawRRect(g.foundation, fill..color = c.withValues(alpha: 0.6));
+        canvas.drawRRect(g.foundation, edge);
+      case TwinZone.none:
+        break;
+    }
   }
 
   void _paintContactShadow(Canvas canvas, Offset c, double u) {
@@ -1141,7 +1358,9 @@ class _LivingTwinPainter extends CustomPainter {
         old.ring != ring ||
         old.scroll != scroll ||
         old.showMarkers != showMarkers ||
-        old.markedZones != markedZones;
+        old.markedZones != markedZones ||
+        old.zoneLevels != zoneLevels ||
+        old.windowFindings != windowFindings;
   }
 }
 

@@ -8,7 +8,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../legal/cost_copy.dart';
-import '../legal/privacy_copy.dart';
 import '../models/analysis_models.dart';
 import '../services/finding_retake_service.dart';
 
@@ -513,7 +512,7 @@ class _SurfaceEvidenceSheetState extends State<_SurfaceEvidenceSheet>
                     const SizedBox(height: 6),
                     Text(
                       'Warmer areas are where the cues below drew more '
-                      'attention. Photo screening only — confirm on-site.',
+                      'attention.',
                       style: GoogleFonts.inter(
                         fontSize: 12,
                         color: _Fx.muted,
@@ -576,8 +575,7 @@ class _SurfaceEvidenceSheetState extends State<_SurfaceEvidenceSheet>
 
                   const SizedBox(height: 16),
                   Text(
-                    'Visualizations show estimated regions from exterior photo screening. '
-                    'First Sign does not see through walls, measure depth, or replace an on-site inspection.',
+                    'Highlighted areas are estimates from your photo.',
                     textAlign: TextAlign.center,
                     style: GoogleFonts.inter(
                       fontSize: 12,
@@ -719,8 +717,9 @@ class _ConfidenceHero extends StatelessWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
+              // "95% sure", not "95 score": the home already has a score.
               Text(
-                '${issue.confidence}',
+                '${issue.confidence}%',
                 style: GoogleFonts.inter(
                   fontSize: 20,
                   fontWeight: FontWeight.w700,
@@ -728,7 +727,7 @@ class _ConfidenceHero extends StatelessWidget {
                   height: 1,
                 ),
               ),
-              Text('score', style: _Fx.mutedStyle(size: 11)),
+              Text('sure', style: _Fx.mutedStyle(size: 11)),
             ],
           ),
         ],
@@ -1500,7 +1499,7 @@ class _ExplainableAiCard extends StatelessWidget {
                       children: [
                         Text('What the AI noticed', style: _Fx.titleStyle()),
                         Text(
-                          'Explainable photo cues — not a structural diagnosis',
+                          'From your photo',
                           style: _Fx.mutedStyle(),
                         ),
                       ],
@@ -1558,9 +1557,11 @@ class _ExplainableAiCard extends StatelessWidget {
                     issue.forensicAiReasoning,
                     style: _Fx.bodyStyle(size: 14, height: 1.5),
                   ),
+                  if (issue.forensicConfidenceLimiters.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   Text('What can reduce confidence', style: _subhead),
                   const SizedBox(height: 8),
+                  ],
                   for (final f in issue.forensicConfidenceLimiters)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
@@ -1629,8 +1630,8 @@ class _AnalysisGrid extends StatelessWidget {
     final items = <(String, String)>[
       ('Damage type', issue.forensicDamageType),
       ('Material', issue.forensicAffectedMaterial),
-      ('Est. size', issue.forensicEstimatedSize),
-      ('Detection', issue.forensicDetectionQuality),
+      // No size or detection tiles: a photo can't measure square feet, and
+      // detection repeated the confidence shown above.
       (CostCopy.shortLabel, issue.planningCostLabel),
       ('Priority', '${issue.severity} · ${issue.surfaceTimeline}'),
     ];
@@ -1687,26 +1688,6 @@ class _AnalysisGrid extends StatelessWidget {
         const SizedBox(height: 10),
         Text(
           CostCopy.inlineNote,
-          style: GoogleFonts.inter(
-            fontSize: 12,
-            height: 1.4,
-            fontWeight: FontWeight.w500,
-            color: _Fx.muted,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          CostCopy.footnote,
-          style: GoogleFonts.inter(
-            fontSize: 12,
-            height: 1.4,
-            fontWeight: FontWeight.w500,
-            color: _Fx.muted,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          PrivacyCopy.screeningReminder,
           style: GoogleFonts.inter(
             fontSize: 12,
             height: 1.4,
