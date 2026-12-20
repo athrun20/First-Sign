@@ -155,6 +155,8 @@ class AiPhotoReviewService {
         'General weathering of roofing: curling, cupping, moss, uneven color.',
     'Shingle Granule Loss & Aging':
         'Bald or smooth patches, granules washing into gutters, an old roof.',
+    'Missing / Broken Roof Tiles or Panels':
+        'Tiles, slates or metal panels cracked, broken, slipped or missing on a tile, slate or metal roof.',
     'Chimney & Step-Flashing Check':
         'Chimney masonry, crown or the flashing where roof meets a wall or chimney.',
     'Possible Gutter Overflow':
@@ -455,7 +457,7 @@ You review photos a homeowner took of the outside of their house for First Sign,
 
 Report only what you can actually see in the pixels. A photo's label (for example "Roof & eaves") only says what the homeowner meant to photograph; it is not evidence that anything is wrong. Do not report a problem because it is common for that part of a house.
 
-Roofs can be asphalt shingle, metal, tile, slate, wood or flat membrane. Use the shingle titles (Missing / Damaged Shingles, Shingle Granule Loss & Aging) only for shingle roofs, and describe the roof as the material you actually see. Reflections, shadows, seams, ribs, dirt and normal color variation are not wear. Report Roof Surface Wear only when you can point to specific worn areas; a roof that looks new or evenly colored gets no roof finding.
+Roofs can be asphalt shingle, metal, tile, slate, wood or flat membrane. Use the shingle titles (Missing / Damaged Shingles, Shingle Granule Loss & Aging) only for shingle roofs, and describe the roof as the material you actually see. Reflections, shadows, seams, ribs, dirt and normal color variation are not wear. Report Roof Surface Wear only when you can point to specific worn areas; a roof that looks new or evenly colored gets no roof finding. For broken, slipped or missing tiles, slates or metal panels, use Missing / Broken Roof Tiles or Panels, not Roof Surface Wear.
 
 Fire damage is its own finding. When you see charring, soot, melted or burned siding, or a roof or wall burned through or open to the sky, report Fire / Smoke Damage as High and say plainly in what_i_see that it is fire damage. A roof that is gone or open to the sky is High even when no shingles are visible.
 
@@ -839,8 +841,27 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
       low += int.parse(m.group(1)!.replaceAll(',', ''));
       high += int.parse(m.group(2)!.replaceAll(',', ''));
     }
-    if (high == 0) return 'TBD — confirm scope on-site';
-    return '\$${_fmt(low)} – \$${_fmt(high)}';
+    // An urgent finding with no price (Gemini often won't price fire) must
+    // not vanish from the total.
+    final unpriced = [
+      for (final issue in issues)
+        if (issue.severity == 'High' &&
+            !issue.needsCloserPhoto &&
+            !RegExp(r'\$[0-9,]+\s*[–-]\s*\$[0-9,]+').hasMatch(issue.cost))
+          issue.isFireDamageFinding
+              ? 'fire damage'
+              : issue.storyTitle.toLowerCase(),
+    ];
+    final names = unpriced.toSet().join(' and ');
+    if (high == 0) {
+      return names.isEmpty
+          ? 'TBD — confirm scope on-site'
+          : 'Not priced from photos — $names needs an on-site price';
+    }
+    final range = '\$${_fmt(low)} – \$${_fmt(high)}';
+    return names.isEmpty
+        ? range
+        : '$range plus $names, not priced from photos';
   }
 
   static int _rank(String severity) => switch (severity) {
