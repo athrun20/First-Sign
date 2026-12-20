@@ -265,75 +265,58 @@ void main() {
     }
   });
 
-  test('the scan still works on-device when the AI review fails', () async {
-    final png = await _flatPng();
-    final svc = ExteriorAnalysisService(
-      localAnalysisDelay: Duration.zero,
-      aiPhotoReview: AiPhotoReviewService(
-        apiKey: 'sk-ant-test',
-        client: MockClient((_) async => http.Response('down', 503)),
-        prepareImage: (b) async => b,
-        // Still busy after both retries: falls back as before.
-        busyRetryDelays: const [Duration.zero, Duration.zero],
-      ),
-    );
-    expect(svc.hasAiPhotoReview, isTrue);
-    final report = await svc
-        .analyzeImageBytes(
-          [png],
-          capturePhotos: [
-            CapturePhoto(
-              file: XFile.fromData(png, name: 'a.png', mimeType: 'image/png'),
-              label: 'Front of home',
-              index: 0,
-            ),
-          ],
-        )
-        .timeout(const Duration(seconds: 30));
-    expect(report.analysisSource, isNot(contains('Claude')));
-    expect(report.photoCount, 1);
-    // The report says the AI check didn't run, and why.
-    expect(report.aiReviewNote, contains("couldn't run"));
-    expect(report.aiReviewNote, contains('busy or down'));
-    for (final issue in report.issues) {
-      expect(
-        issue.confidence,
-        lessThanOrEqualTo(ExteriorAnalysisService.aiFallbackMaxConfidence),
-      );
-    }
-  });
-
-  test('a fallback roof finding never shows as High Confidence', () {
-    const fallback = AnalysisReport(
-      overallScore: 86,
-      conditionLabel: 'Good',
-      issues: [
-        AnalysisIssue(
-          title: 'Missing / Damaged Shingles',
-          location: 'Roof field, ridges & valleys',
-          severity: 'Medium',
-          cost: r'$1,300 – $2,450',
-          confidence: 86,
-          insight: 'Disrupted upper-plane texture.',
+  test(
+    'a failed AI check stops the scan instead of showing on-device findings',
+    () async {
+      final png = await _flatPng();
+      final svc = ExteriorAnalysisService(
+        localAnalysisDelay: Duration.zero,
+        aiPhotoReview: AiPhotoReviewService(
+          apiKey: 'sk-ant-test',
+          client: MockClient((_) async => http.Response('down', 503)),
+          prepareImage: (b) async => b,
+          // Still busy after both retries.
+          busyRetryDelays: const [Duration.zero, Duration.zero],
         ),
-      ],
-      estimatedRepairRange: r'$1,300 – $2,450',
+      );
+      expect(svc.hasAiPhotoReview, isTrue);
+      final scan = svc
+          .analyzeImageBytes(
+            [png],
+            capturePhotos: [
+              CapturePhoto(
+                file: XFile.fromData(png, name: 'a.png', mimeType: 'image/png'),
+                label: 'Front of home',
+                index: 0,
+              ),
+            ],
+          )
+          .timeout(const Duration(seconds: 30));
+      await expectLater(
+        scan,
+        throwsA(
+          isA<AiCheckUnavailableException>()
+              .having((e) => e.reason, 'reason', contains('busy or down'))
+              .having((e) => e.userMessage, 'message', contains('try again')),
+        ),
+      );
+    },
+  );
+
+  test('older reports saved with an AI-failed note still reopen with it', () {
+    const saved = AnalysisReport(
+      overallScore: 89,
+      conditionLabel: 'Good',
+      issues: [],
+      estimatedRepairRange: 'TBD',
       analysisSource: 'AI exterior screening · local multi-feature',
       photoCount: 1,
+      aiReviewNote: "The AI photo check couldn't run. Reason: busy.",
     );
-    final report = ExteriorAnalysisService.withAiReviewFailed(
-      fallback,
-      'the AI model "x" was not found.',
+    expect(
+      AnalysisReport.fromJson(saved.toJson()).aiReviewNote,
+      saved.aiReviewNote,
     );
-    final issue = report.issues.single;
-    expect(issue.confidence, ExteriorAnalysisService.aiFallbackMaxConfidence);
-    expect(issue.forensicConfidenceTitle, isNot('High Confidence'));
-    expect(issue.homeownerTitle, startsWith('Possible'));
-    expect(report.aiReviewNote, contains('was not found'));
-    // The note survives saving and reopening the report.
-    final reopened = AnalysisReport.fromJson(report.toJson());
-    expect(reopened.aiReviewNote, report.aiReviewNote);
-    expect(AnalysisReport.fromJson(fallback.toJson()).aiReviewNote, isEmpty);
   });
 
   test('an AI report names its checker; a fallback report does not', () {

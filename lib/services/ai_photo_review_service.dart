@@ -207,6 +207,10 @@ class AiPhotoReviewService {
 
   static const List<String> severities = ['Low', 'Medium', 'High'];
 
+  /// AI findings below this confidence are not shown, unless the AI asked
+  /// for a closer photo.
+  static const int minShownConfidence = 50;
+
   /// Runs the review. Throws [AiPhotoReviewException] when the service is not
   /// configured, cannot be reached, or returns something unusable, so the
   /// caller can fall back to the on-device check.
@@ -285,8 +289,7 @@ class AiPhotoReviewService {
         }
         // A busy service often answers a few seconds later; try again
         // before falling back to the older on-device check.
-        if (!isBusyStatus(r.statusCode) ||
-            attempt >= busyRetryDelays.length) {
+        if (!isBusyStatus(r.statusCode) || attempt >= busyRetryDelays.length) {
           return r;
         }
         await Future<void>.delayed(busyRetryDelays[attempt]);
@@ -676,8 +679,12 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
         : '';
     final limited = title == 'Limited Visibility — Closer Photo Needed';
     final needsCloser = item['needs_closer_photo'] == true || limited;
-    var confidence = _int(item['confidence']).clamp(30, 95);
+    var confidence = _int(item['confidence']).clamp(0, 95);
     if (needsCloser) confidence = min(confidence, 64);
+    // A weak guess on a photo that shows the problem clearly enough to judge
+    // is a false alarm more often than not: leave it off the report. Asks for
+    // a closer photo stay, since they say what they are.
+    if (!needsCloser && confidence < minShownConfidence) return null;
 
     final low = max(0, _int(item['cost_low']));
     final high = max(low, _int(item['cost_high']));

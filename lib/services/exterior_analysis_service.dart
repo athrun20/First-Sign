@@ -1477,51 +1477,20 @@ class ExteriorAnalysisService {
           ];
 
     // Primary path: an AI model that looks at the photos, when configured.
-    // If it fails, the scan still finishes with Vision or the on-device
-    // check, but the report says so and those findings are toned down.
+    // If it fails, the scan stops with a "try again" message instead of
+    // falling back: the older on-device check flags damage on most clean
+    // single photos (see the clean-home test), so its findings would be
+    // false alarms presented as a result.
     if (hasAiPhotoReview) {
       try {
         return await aiPhotoReview.review(imageBytes, photos);
       } catch (e) {
-        final fallback = await _analyzeWithoutAi(imageBytes, photos);
-        return withAiReviewFailed(
-          fallback,
+        throw AiCheckUnavailableException(
           AiPhotoReviewService.describeFailure(e),
         );
       }
     }
     return _analyzeWithoutAi(imageBytes, photos);
-  }
-
-  /// Highest confidence a fallback finding may show when the AI review was
-  /// turned on but failed. 70 reads as "Moderate Confidence" in the app, so
-  /// the older check never shows "High Confidence" in place of the AI.
-  static const int aiFallbackMaxConfidence = 70;
-
-  /// Marks a fallback report: adds a note the report screen shows, caps each
-  /// finding's confidence and rescores. The older on-device check reports
-  /// damage on healthy roofs too often to be shown with high confidence.
-  static AnalysisReport withAiReviewFailed(
-    AnalysisReport fallback,
-    String reason,
-  ) {
-    final softened = [
-      for (final issue in fallback.issues)
-        issue.confidence > aiFallbackMaxConfidence
-            ? issue.copyWith(confidence: aiFallbackMaxConfidence)
-            : issue,
-    ];
-    final rescored = AiPhotoReviewService.buildReport(
-      softened,
-      fallback.photoCount,
-      fallback.analysisSource,
-    );
-    return rescored.copyWith(
-      aiReviewNote:
-          "The AI photo check couldn't run, so these results come from the "
-          'older on-device check, which is less accurate. Treat them as a '
-          'rough first look. Reason: $reason',
-    );
   }
 
   Future<AnalysisReport> _analyzeWithoutAi(
@@ -8783,7 +8752,7 @@ class ExteriorAnalysisService {
 
     final certainty = avgStrength >= 0.7
         ? (hasLabelCue
-              ? 'Photo structure and AI scene labels align, so this is worth planning around after on-site confirmation.'
+              ? 'Photo structure and scene labels point the same way, so this is worth planning around after on-site confirmation.'
               : 'Several photo cues point the same way, so this is worth planning around after on-site confirmation.')
         : avgStrength >= 0.5
         ? 'Cues are consistent enough to flag for a closer look or contractor walkthrough.'
@@ -10074,4 +10043,22 @@ class _ImageFeatures {
       hashSeed: list.fold<int>(0, (a, f) => a ^ f.hashSeed),
     );
   }
+}
+
+/// The AI photo check was turned on but couldn't run (busy, down, bad key).
+/// The scan stops here so the homeowner can try again; nothing is saved.
+class AiCheckUnavailableException implements Exception {
+  const AiCheckUnavailableException(this.reason);
+
+  /// One plain sentence on why, from [AiPhotoReviewService.describeFailure].
+  final String reason;
+
+  /// What the homeowner reads.
+  String get userMessage =>
+      "The AI photo check couldn't run, so there's no result yet. "
+      'Your photos are still here: try again in a few minutes. '
+      'Reason: $reason';
+
+  @override
+  String toString() => userMessage;
 }
