@@ -198,6 +198,60 @@ void main() {
       expect(find.text(where), findsWidgets);
     });
 
+    testWidgets('house diagram: one numbered pin per finding and a legend',
+        (tester) async {
+      await _pumpReport(
+        tester,
+        _report([
+          _issue(
+            title: 'Broken / Damaged Window Glass',
+            location: 'Front window',
+          ),
+          _issue(
+            title: 'Peeling Paint',
+            location: 'Siding near the porch',
+            severity: 'Medium',
+            confidence: 80,
+          ),
+        ]),
+      );
+      expect(find.byKey(const Key('twin-legend')), findsOneWidget);
+      expect(find.text('Act now'), findsOneWidget);
+      expect(find.text('Looks fine'), findsOneWidget);
+      expect(find.byKey(const ValueKey('twin-pin-1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('twin-pin-2')), findsOneWidget);
+      expect(find.byKey(const ValueKey('twin-pin-3')), findsNothing);
+      // Each card carries the same number as its pin.
+      expect(find.byKey(const ValueKey('card-number-1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('card-number-2')), findsOneWidget);
+    });
+
+    testWidgets('tapping a pin brings its card into view', (tester) async {
+      await _pumpReport(
+        tester,
+        _report([
+          _issue(title: 'Broken / Damaged Window Glass', location: 'Window'),
+          _issue(title: 'Fire / Smoke Damage', location: 'Roof structure'),
+          _issue(
+            title: 'Peeling Paint',
+            location: 'Siding near the porch',
+            severity: 'Medium',
+            confidence: 80,
+          ),
+        ]),
+      );
+      final scrollable = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      expect(scrollable.position.pixels, 0);
+      await tester.tap(find.byKey(const ValueKey('twin-pin-3')));
+      // One frame runs the scroll request, the next ones run its animation.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(scrollable.position.pixels, greaterThan(0));
+    });
+
     testWidgets("the worst finding's photo sits beside the score",
         (tester) async {
       final photo = CapturePhoto(

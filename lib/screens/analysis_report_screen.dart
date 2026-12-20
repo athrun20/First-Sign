@@ -1276,9 +1276,11 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
             size: twinSize,
             selectedZone: _selectedZone,
             onZoneSelected: _onTwinZoneSelected,
-            autoRotate: _selectedZone == TwinZone.none,
+            autoRotate: false,
             showMarkers: marked.isNotEmpty,
             markedZones: marked,
+            zoneLevels: _zoneLevels(ordered),
+            pins: _pinsFor(ordered),
           ),
           if (_selectedZone == TwinZone.none) ...[
             const SizedBox(height: 6),
@@ -1300,15 +1302,62 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
             runSpacing: 8,
             alignment: WrapAlignment.center,
             children: [
-              for (final z in cueZones) _zoneCueChip(z, marked.contains(z)),
+              for (final z in cueZones)
+                _zoneCueChip(
+                  z,
+                  marked.contains(z),
+                  dotColor: _zoneLevels(ordered)[z]?.color,
+                ),
             ],
           ),
+          if (ordered.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _twinLegend(),
+          ],
           if (_selectedZone != TwinZone.none) ...[
             const SizedBox(height: 12),
             _twinFindingBridge(zoneFindings),
           ],
         ],
       ),
+    );
+  }
+
+  /// What the house colours mean.
+  Widget _twinLegend() {
+    Widget item(Color c, String label, {bool outline = false}) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: outline ? Colors.white : c,
+            shape: BoxShape.circle,
+            border: Border.all(color: c, width: outline ? 1.5 : 0),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: GoogleFonts.inter(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: _Lux.body,
+          ),
+        ),
+      ],
+    );
+    return Wrap(
+      key: const Key('twin-legend'),
+      alignment: WrapAlignment.center,
+      spacing: 16,
+      runSpacing: 6,
+      children: [
+        item(twinActNowColor, 'Act now'),
+        item(twinWatchColor, 'Watch'),
+        item(twinFineColor, 'Looks fine', outline: true),
+      ],
     );
   }
 
@@ -1348,7 +1397,8 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
     );
   }
 
-  Widget _zoneCueChip(TwinZone zone, bool hasFinding) {
+  /// [dotColor] matches the area's shade on the house when it has one.
+  Widget _zoneCueChip(TwinZone zone, bool hasFinding, {Color? dotColor}) {
     final selected = _selectedZone == zone;
     return Material(
       color: Colors.transparent,
@@ -1388,7 +1438,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                   height: 6,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: selected ? Colors.white : _Lux.gold,
+                    color: selected ? Colors.white : (dotColor ?? _Lux.gold),
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -1602,20 +1652,62 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
     );
   }
 
-  /// Card accent by when to act, so red means "now" and nothing else.
-  /// Same colours as the timeline buckets.
-  Color _urgencyColor(AnalysisIssue issue) {
-    switch (issue.timeframe) {
-      case FindingTimeframe.today:
-        return issue.needsCloserPhoto ? _Lux.gold : _Lux.danger;
-      case FindingTimeframe.within30Days:
-        return _Lux.gold;
-      case FindingTimeframe.within6Months:
-        return const Color(0xFF0D9488);
-      case FindingTimeframe.within12Months:
-        return _Lux.emerald;
+  /// "Act now" only for a finding to handle today that needs no closer
+  /// photo; everything else is "Watch". The house diagram, its legend and
+  /// the card accents all use this.
+  TwinLevel _levelFor(AnalysisIssue issue) =>
+      issue.timeframe == FindingTimeframe.today && !issue.needsCloserPhoto
+      ? TwinLevel.actNow
+      : TwinLevel.watch;
+
+  Color _urgencyColor(AnalysisIssue issue) => _levelFor(issue).color;
+
+  /// Worst level per area, for shading the house.
+  Map<TwinZone, TwinLevel> _zoneLevels(List<AnalysisIssue> issues) {
+    final out = <TwinZone, TwinLevel>{};
+    for (final i in issues) {
+      final z = i.twinZone;
+      if (z == TwinZone.none) continue;
+      final l = _levelFor(i);
+      if (out[z] != TwinLevel.actNow) out[z] = l;
     }
+    return out;
   }
+
+  final Map<int, GlobalKey> _cardKeys = {};
+  GlobalKey _cardKey(int number) =>
+      _cardKeys.putIfAbsent(number, () => GlobalKey(debugLabel: 'card-$number'));
+
+  /// A pin tap scrolls to that finding's card, showing all findings first
+  /// if an area filter would hide it.
+  void _scrollToCard(int number) {
+    if (_selectedZone != TwinZone.none) {
+      setState(() => _selectedZone = TwinZone.none);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _cardKeys[number]?.currentContext;
+      if (ctx == null || !ctx.mounted) return;
+      unawaited(
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 380),
+          curve: Curves.easeOutCubic,
+          alignment: 0.08,
+        ),
+      );
+    });
+  }
+
+  List<TwinPin> _pinsFor(List<AnalysisIssue> ordered) => [
+    for (final (i, issue) in ordered.indexed)
+      if (issue.twinZone != TwinZone.none)
+        TwinPin(
+          number: i + 1,
+          zone: issue.twinZone,
+          level: _levelFor(issue),
+          onTap: () => _scrollToCard(i + 1),
+        ),
+  ];
 
   /// Confidence is shown on a card only when it is low enough to matter.
   static const _showConfidenceBelow = 80;
@@ -1642,6 +1734,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
         _selectedZone != TwinZone.none && issue.twinZone == _selectedZone;
 
     return Material(
+      key: _cardKey(index),
       color: Colors.transparent,
       child: InkWell(
         onTap: () {
@@ -1680,16 +1773,29 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (photo != null) ...[
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: SizedBox(
-                              key: const Key('finding-card-photo'),
-                              width: 64,
-                              height: 64,
-                              child: PhotoThumb(photo: photo.file),
-                            ),
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: SizedBox(
+                                  key: const Key('finding-card-photo'),
+                                  width: 64,
+                                  height: 64,
+                                  child: PhotoThumb(photo: photo.file),
+                                ),
+                              ),
+                              Positioned(
+                                left: -6,
+                                top: -6,
+                                child: _numberBadge(index, accent),
+                              ),
+                            ],
                           ),
                           const SizedBox(width: 12),
+                        ] else ...[
+                          _numberBadge(index, accent),
+                          const SizedBox(width: 10),
                         ],
                         Expanded(
                           child: Column(
@@ -1808,6 +1914,30 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  /// The finding's number, matching its pin on the house.
+  Widget _numberBadge(int number, Color color) {
+    return Container(
+      key: ValueKey('card-number-$number'),
+      width: 22,
+      height: 22,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: color,
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white, width: 2),
+      ),
+      child: Text(
+        '$number',
+        style: GoogleFonts.inter(
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+          color: Colors.white,
+          height: 1,
         ),
       ),
     );
