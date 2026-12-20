@@ -607,6 +607,18 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
           duration: const Duration(seconds: 6),
         ),
       );
+    } on AiCheckUnavailableException catch (e) {
+      // The earlier report stays as it was.
+      if (!mounted) return;
+      setState(() => _reanalyzing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.userMessage),
+          backgroundColor: Colors.orange.shade800,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 10),
+        ),
+      );
     } on StorageFullException catch (e) {
       if (!mounted) return;
       setState(() => _reanalyzing = false);

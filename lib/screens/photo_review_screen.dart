@@ -79,6 +79,23 @@ class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
         },
       );
       unawaited(Navigator.push(context, route));
+    } on AiCheckUnavailableException catch (e) {
+      // No report and nothing saved: the photos and draft stay so the
+      // homeowner can run the same scan again.
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.userMessage),
+          backgroundColor: Colors.orange.shade800,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 10),
+          action: SnackBarAction(
+            label: 'Try again',
+            textColor: Colors.white,
+            onPressed: _runAnalysis,
+          ),
+        ),
+      );
     } on StorageFullException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
