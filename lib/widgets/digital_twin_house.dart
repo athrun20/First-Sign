@@ -271,23 +271,25 @@ class _DigitalTwinHouseState extends State<DigitalTwinHouse>
         .take(i)
         .where((q) => q.zone == pin.zone)
         .length;
+    // At least a pin's width (24) plus a gap, so pins never overlap.
+    final step = math.max(u * 0.42, 28.0);
     final Offset anchor;
     switch (pin.zone) {
       case TwinZone.roof:
-        anchor = Offset(cx - u * 0.45 + nth * u * 0.42, cy - u * 0.95);
+        anchor = Offset(cx - u * 0.45 + nth * step, cy - u * 0.95);
       case TwinZone.windows:
         // One pin per window, in order; extra pins stack beside the second.
         final base = nth == 0
             ? Offset(cx - u * 0.50, cy - u * 0.10)
             : Offset(cx + u * 0.36, cy - u * 0.10);
-        anchor = base.translate(nth > 1 ? (nth - 1) * u * 0.42 : 0, 0);
+        anchor = base.translate(nth > 1 ? (nth - 1) * step : 0, 0);
       case TwinZone.gutters:
-        anchor = Offset(cx + u * 1.05 - nth * u * 0.42, cy - u * 0.52);
+        anchor = Offset(cx + u * 1.05 - nth * step, cy - u * 0.52);
       case TwinZone.foundation:
-        anchor = Offset(cx - u * 0.40 + nth * u * 0.42, cy + u * 1.12);
+        anchor = Offset(cx - u * 0.40 + nth * step, cy + u * 1.12);
       case TwinZone.siding:
       case TwinZone.none:
-        anchor = Offset(cx - u * 0.80 + nth * u * 0.42, cy + u * 0.48);
+        anchor = Offset(cx - u * 0.80 + nth * step, cy + u * 0.48);
     }
     final center = Offset(s / 2, s / 2);
     final rel = Offset(o, o) + anchor - center;

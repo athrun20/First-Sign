@@ -1632,7 +1632,7 @@ class _AnalysisGrid extends StatelessWidget {
       ('Material', issue.forensicAffectedMaterial),
       // No size or detection tiles: a photo can't measure square feet, and
       // detection repeated the confidence shown above.
-      (CostCopy.shortLabel, issue.planningCostLabel),
+      (CostCopy.shortLabel, issue.planningCostValue),
       ('Priority', '${issue.severity} · ${issue.surfaceTimeline}'),
     ];
 

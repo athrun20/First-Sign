@@ -475,7 +475,7 @@ Severity:
 
 Confidence is 0 to 100 and should match how clearly the photo shows the problem. When something might be wrong but the photo is too dark, blurry or far away to judge, use "Limited Visibility — Closer Photo Needed" or set needs_closer_photo to true with confidence under 65, rather than guessing.
 
-For each finding, give box_2d: a rough box around the damage in the photo named by photo_number, as [ymin, xmin, ymax, xmax] with each value from 0 to 1000, measured from the top-left corner of that photo. Draw it around the damaged part itself, not the whole roof or wall. Leave box_2d out when you cannot point to one spot.
+For each finding, give box_2d: a rough box around the damage in the photo named by photo_number, as [ymin, xmin, ymax, xmax] with each value from 0 to 1000, measured from the top-left corner of that photo. Draw it around the damaged part itself, not the whole roof or wall. For a roof finding, draw the box on the roof surface itself (the tiles, shingles or panels), not on the gutter, fascia or wall below it. Leave box_2d out when you cannot point to one spot.
 
 Give a typical United States repair cost range in whole dollars for each finding (cost_low and cost_high), or 0 and 0 when it cannot be priced from photos.
 
@@ -657,7 +657,16 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
         byTitleAndPhoto[key] = issue;
       }
     }
-    return buildReport(byTitleAndPhoto.values.toList(), photoCount, source);
+    final notes = <String>[
+      for (final n in (answer['photo_notes'] as List?) ?? const [])
+        if (n is String && n.trim().isNotEmpty)
+          n.trim().length > 240 ? '${n.trim().substring(0, 240)}…' : n.trim(),
+    ];
+    return buildReport(
+      byTitleAndPhoto.values.toList(),
+      photoCount,
+      source,
+    ).copyWith(photoNotes: notes.take(photoCount).toList());
   }
 
   /// Some models wrap JSON in a ```json fence even when asked not to.
@@ -792,8 +801,8 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
           ? 'Good — No elevated defects from this single angle (screening)'
           : 'Excellent — Photos suggest a strong exterior (screening)';
     } else if (majorFire) {
-      label =
-          'Poor — Major fire damage; have a pro assess the house before other repairs (screening)';
+      // The Full story's next line says who should assess it.
+      label = 'Poor — Major fire damage (screening)';
     } else if (onlyLimited) {
       label =
           'Limited visibility — retake in better light for a confident screening';
