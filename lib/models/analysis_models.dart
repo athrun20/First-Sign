@@ -187,6 +187,13 @@ class AnalysisIssue {
   /// Cost string with planning-range framing for UI.
   ///
   /// Weak-evidence findings withhold a dollar range so reports stay trustworthy.
+  /// The planning range without its "Planning range" label, for places
+  /// that already show the label.
+  String get planningCostValue {
+    if (CostCopy.isWithheldRange(cost)) return _noRangeLabel;
+    return CostCopy.compact(cost);
+  }
+
   String get planningCostLabel {
     if (CostCopy.isWithheldRange(cost)) return _noRangeLabel;
     return CostCopy.labeled(cost);
@@ -1678,6 +1685,11 @@ class AnalysisReport {
   /// results come from the older on-device check. Shown on the report.
   final String aiReviewNote;
 
+  /// The AI review's own one-line note per photo, in photo order. Shown in
+  /// the Full story so a missed finding can be traced to "not seen" or
+  /// "seen but not listed". Empty for other checks.
+  final List<String> photoNotes;
+
   const AnalysisReport({
     required this.overallScore,
     required this.conditionLabel,
@@ -1686,6 +1698,7 @@ class AnalysisReport {
     required this.analysisSource,
     required this.photoCount,
     this.aiReviewNote = '',
+    this.photoNotes = const [],
   });
 
   AnalysisReport copyWith({
@@ -1696,6 +1709,7 @@ class AnalysisReport {
     String? analysisSource,
     int? photoCount,
     String? aiReviewNote,
+    List<String>? photoNotes,
   }) {
     return AnalysisReport(
       overallScore: overallScore ?? this.overallScore,
@@ -1705,6 +1719,7 @@ class AnalysisReport {
       analysisSource: analysisSource ?? this.analysisSource,
       photoCount: photoCount ?? this.photoCount,
       aiReviewNote: aiReviewNote ?? this.aiReviewNote,
+      photoNotes: photoNotes ?? this.photoNotes,
     );
   }
 
@@ -2115,7 +2130,14 @@ class AnalysisReport {
     (title: 'Highest priority', body: priorityStory),
     (title: 'Recommendations', body: recommendationStory),
     (title: 'Impact', body: impactStory),
+    if (photoNotes.isNotEmpty)
+      (title: 'What the AI saw in each photo', body: photoNotesStory),
   ];
+
+  /// One line per photo from the AI review's own notes.
+  String get photoNotesStory => [
+    for (final (i, note) in photoNotes.indexed) 'Photo ${i + 1}: $note',
+  ].join('\n');
 
   /// Screening disclaimer for UI + PDF (not a licensed inspection).
   /// Canonical text lives in [PrivacyCopy] so all surfaces stay aligned.
@@ -2139,6 +2161,10 @@ class AnalysisReport {
       analysisSource: json['analysisSource'] as String? ?? '',
       photoCount: (json['photoCount'] as num?)?.round() ?? 0,
       aiReviewNote: json['aiReviewNote'] as String? ?? '',
+      photoNotes: [
+        for (final n in (json['photoNotes'] as List<dynamic>? ?? const []))
+          if (n is String) n,
+      ],
     );
   }
 
@@ -2150,5 +2176,6 @@ class AnalysisReport {
     'analysisSource': analysisSource,
     'photoCount': photoCount,
     if (aiReviewNote.isNotEmpty) 'aiReviewNote': aiReviewNote,
+    if (photoNotes.isNotEmpty) 'photoNotes': photoNotes,
   };
 }

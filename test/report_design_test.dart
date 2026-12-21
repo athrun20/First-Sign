@@ -226,6 +226,22 @@ void main() {
       expect(find.byKey(const ValueKey('card-number-2')), findsOneWidget);
     });
 
+    testWidgets('two pins on the same area do not overlap', (tester) async {
+      await _pumpReport(
+        tester,
+        _report([
+          _issue(title: 'Fire / Smoke Damage', location: 'Roof structure'),
+          _issue(
+            title: 'Missing / Broken Roof Tiles or Panels',
+            location: 'Upper roof slope',
+          ),
+        ]),
+      );
+      final a = tester.getRect(find.byKey(const ValueKey('twin-pin-1')));
+      final b = tester.getRect(find.byKey(const ValueKey('twin-pin-2')));
+      expect(a.overlaps(b), isFalse);
+    });
+
     testWidgets('tapping a pin brings its card into view', (tester) async {
       await _pumpReport(
         tester,
