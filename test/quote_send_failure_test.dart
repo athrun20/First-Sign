@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:pillar_ai/models/analysis_models.dart';
 import 'package:pillar_ai/screens/quote_confirmation_screen.dart';
 import 'package:pillar_ai/screens/request_quote_screen.dart';
+import 'package:pillar_ai/services/local_blob_store.dart';
 import 'package:pillar_ai/services/quote_submit_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -53,14 +54,15 @@ Future<void> _pumpScreen(
   await tester.pump();
 }
 
-/// Taps send and lets the real storage and the fake HTTP call finish.
+/// Taps send and lets the fake HTTP call and in-memory storage finish.
+///
+/// No real time passes (no runAsync): with real time, google_fonts' font
+/// downloads would finish and fail the test. Photo storage is opened in
+/// setUpAll, and with no photos the lead save touches only the mocked
+/// SharedPreferences.
 Future<void> _send(WidgetTester tester) async {
   await tester.tap(find.text('Send quote request'));
-  // Storage uses real file IO, so let real time pass between frames.
-  for (var i = 0; i < 30; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
+  for (var i = 0; i < 20; i++) {
     await tester.pump(const Duration(milliseconds: 50));
   }
   await tester.pump(const Duration(milliseconds: 500));
@@ -68,6 +70,10 @@ Future<void> _send(WidgetTester tester) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() async {
+    await LocalBlobStore.instance.init();
+  });
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
