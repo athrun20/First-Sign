@@ -212,9 +212,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 _LinkCard(
                   icon: Icons.lightbulb_outline_rounded,
                   title: 'How First Sign works',
-                  subtitle: 'Full Assessment vs Quick Scan — reopen anytime.',
+                  subtitle: 'Full Scan vs Quick Scan — reopen anytime.',
                   mist: false,
                   onTap: () => showFirstSignOnboarding(context),
+                ),
+                const SizedBox(height: 12),
+                _LinkCard(
+                  icon: Icons.handyman_outlined,
+                  title: 'Contractor tools',
+                  subtitle: 'Leads, notes and report branding, for contractors.',
+                  mist: false,
+                  onTap: () => Navigator.of(context).pushNamed('/contractors'),
                 ),
 
                 const SizedBox(height: 28),

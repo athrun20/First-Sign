@@ -443,7 +443,7 @@ class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
                     Expanded(
                       child: Text(
                         'Single-angle screening is faster and still useful for a first look. '
-                        'A full 6-shot set usually raises confidence across the home.',
+                        'A Full Scan of the four sides usually raises confidence across the home.',
                         style: GoogleFonts.inter(
                           fontSize: 12.5,
                           height: 1.5,

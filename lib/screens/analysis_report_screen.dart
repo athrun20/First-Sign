@@ -648,7 +648,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
     if (_pdfBusy) return;
     setState(() => _pdfBusy = true);
     try {
-      await _pdfService.export(_report, action: action);
+      await _pdfService.export(_report, action: action, photos: _photos);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -861,6 +861,9 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
           ],
         ],
       ),
+      // Share and quote stay on screen while the report scrolls, instead of
+      // waiting at the very end of a long page.
+      bottomNavigationBar: _buildActionBar(),
       body: Stack(
         children: [
           // Ambient depth
@@ -1034,8 +1037,10 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                 _reveal(_footerFade, _buildCollapsibleOverview(report)),
                 const SizedBox(height: 16),
                 _reveal(_footerFade, _buildDisclaimerCard()),
-                const SizedBox(height: 24),
-                _reveal(_footerFade, _buildActionBar()),
+                if (!QuoteSubmitConfig.isConfigured && kDebugMode) ...[
+                  const SizedBox(height: 24),
+                  _buildDevQuoteNote(),
+                ],
               ],
                 ),
               ),
@@ -1653,7 +1658,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
       ),
       child: Text(
         'Quick Scan · one photo only. Other elevations are not covered — '
-        'treat findings as a first look. Run a Full Assessment for multi-angle confidence.',
+        'treat findings as a first look. Run a Full Scan for multi-angle confidence.',
         style: GoogleFonts.inter(
           fontSize: 13,
           height: 1.45,
@@ -2485,132 +2490,119 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
     );
   }
 
+  /// A note for whoever builds the app, not for homeowners: shown only in
+  /// debug builds.
+  Widget _buildDevQuoteNote() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF7ED),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _Lux.gold.withValues(alpha: 0.18)),
+      ),
+      child: Text(
+        'Email delivery is not configured in this build. You can still '
+        'share a PDF, or save a local contractor lead offline.',
+        style: GoogleFonts.inter(
+          fontSize: 13,
+          height: 1.4,
+          color: _Lux.body,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+    );
+  }
+
+  /// Pinned bar: get quotes (main action) and share the PDF.
   Widget _buildActionBar() {
-    final quoteReady = QuoteSubmitConfig.isConfigured;
-    return Column(
-      children: [
-        // A note for whoever builds the app, not for homeowners: shown only
-        // in debug builds.
-        if (!quoteReady && kDebugMode) ...[
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFF7ED),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: _Lux.gold.withValues(alpha: 0.18)),
-            ),
-            child: Text(
-              'Email delivery is not configured in this build. You can still '
-              'share a PDF, or save a local contractor lead offline.',
-              style: GoogleFonts.inter(
-                fontSize: 13,
-                height: 1.4,
-                color: _Lux.body,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
+    return Container(
+      key: const Key('report-action-bar'),
+      decoration: BoxDecoration(
+        color: _Lux.surface,
+        border: Border(
+          top: BorderSide(color: _Lux.border.withValues(alpha: 0.9)),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: _Lux.charcoal.withValues(alpha: 0.05),
+            blurRadius: 14,
+            offset: const Offset(0, -4),
           ),
         ],
-        SizedBox(
-          width: double.infinity,
-          height: 54,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              gradient: const LinearGradient(
-                colors: [Color(0xFF10B981), _Lux.emerald, _Lux.emeraldDeep],
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: _Lux.emerald.withValues(alpha: 0.28),
-                  blurRadius: 16,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: _requestQuote,
-                borderRadius: BorderRadius.circular(16),
-                child: Center(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        quoteReady
-                            ? Icons.request_quote_rounded
-                            : Icons.save_alt_rounded,
-                        size: 20,
-                        color: Colors.white,
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: FilledButton.icon(
+                      key: const Key('report-quote-button'),
+                      onPressed: _requestQuote,
+                      icon: const Icon(Icons.request_quote_rounded, size: 19),
+                      label: const Text(
+                        'Request a quote',
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      const SizedBox(width: 10),
-                      Text(
-                        quoteReady
-                            ? 'Request a quote'
-                            : 'Save lead / request quote',
-                        style: GoogleFonts.inter(
-                          fontSize: 15.5,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _Lux.emeraldDeep,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(0, 48),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        textStyle: GoogleFonts.inter(
+                          fontSize: 15,
                           fontWeight: FontWeight.w700,
-                          color: Colors.white,
                         ),
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: OutlinedButton.icon(
+                      key: const Key('report-share-button'),
+                      onPressed: _pdfBusy
+                          ? null
+                          : () => _sharePdf(action: PdfExportAction.share),
+                      icon: _pdfBusy
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.ios_share_rounded, size: 18),
+                      label: Text(
+                        _pdfBusy ? 'Preparing…' : 'Share PDF',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _Lux.charcoal,
+                        minimumSize: const Size(0, 48),
+                        side: const BorderSide(color: _Lux.border),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        textStyle: GoogleFonts.inter(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton.tonal(
-            onPressed: _pdfBusy
-                ? null
-                : () => _sharePdf(action: PdfExportAction.share),
-            style: FilledButton.styleFrom(
-              foregroundColor: _Lux.charcoal,
-              backgroundColor: _Lux.border.withValues(alpha: 0.55),
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (_pdfBusy)
-                  const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                else
-                  const Icon(Icons.ios_share_rounded, size: 18),
-                const SizedBox(width: 8),
-                Text(
-                  _pdfBusy ? 'Preparing PDF…' : 'Share PDF',
-                  style: GoogleFonts.inter(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        Center(
-          child: TextButton(
-            onPressed: _pdfBusy ? null : _showPdfActions,
-            style: TextButton.styleFrom(foregroundColor: _Lux.body),
-            child: const Text('More PDF options (print)'),
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

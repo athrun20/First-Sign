@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -327,12 +328,12 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
                         ),
                       ),
                       child: Text(
-                        'Email delivery is not configured in this build. '
-                        'Submitting saves a contractor lead on this device only — '
-                        'use Share PDF from your report to send the screening yourself.\n\n'
-                        'To enable email: copy formspree.env.example.json → formspree.env.json, '
-                        'paste your Formspree form URL, then run:\n'
-                        r'.\scripts\run_edge_with_quote.ps1',
+                        'Sending requests by email isn’t set up in this '
+                        'version, so this saves your request on this device. '
+                        'To reach a contractor now, use Share PDF on your '
+                        'report and send it to them yourself.'
+                        // Setup steps are for whoever builds the app.
+                        '${kDebugMode ? '\n\nTo enable email: copy formspree.env.example.json → formspree.env.json, paste your Formspree form URL, then run:\n.\\scripts\\run_edge_with_quote.ps1' : ''}',
                         style: GoogleFonts.inter(
                           fontSize: 13,
                           height: 1.45,
@@ -540,7 +541,7 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
                   submitting: _submitting,
                   label: QuoteSubmitConfig.isConfigured
                       ? null
-                      : 'Save lead on this device',
+                      : 'Save request on this device',
                   onPressed: _submitting
                       ? null
                       : () =>

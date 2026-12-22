@@ -6,7 +6,10 @@ import 'package:printing/printing.dart';
 import '../legal/cost_copy.dart';
 import '../legal/privacy_copy.dart';
 import '../models/analysis_models.dart';
+import '../models/capture_models.dart';
 import 'branding_store.dart';
+import 'finding_retake_service.dart';
+import 'image_codec_util.dart';
 
 /// How the user wants to leave with the PDF.
 enum PdfExportAction {
@@ -125,8 +128,41 @@ class ReportPdfService {
     return mapped.replaceAll(RegExp(r'[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]'), '');
   }
 
+  /// Long side of photos placed in the PDF, so a report with six phone
+  /// photos stays a reasonable size to email.
+  static const _pdfPhotoSide = 1000;
+  static const _pdfPhotoBytes = 450000;
+
+  /// Shrinks each photo for the PDF. A photo that can't be read is left out
+  /// rather than failing the whole PDF.
+  Future<List<pw.MemoryImage?>> _loadPhotos(List<CapturePhoto> photos) async {
+    final out = <pw.MemoryImage?>[];
+    for (final photo in photos) {
+      pw.MemoryImage? image;
+      try {
+        final raw = await photo.file.readAsBytes();
+        final small = await ImageCodecUtil.compressForStorage(
+          raw,
+          maxSide: _pdfPhotoSide,
+          maxBytes: _pdfPhotoBytes,
+        );
+        if (small.isNotEmpty) image = pw.MemoryImage(small);
+      } catch (_) {
+        image = null;
+      }
+      out.add(image);
+    }
+    return out;
+  }
+
   /// Build PDF bytes for [report] using current branding.
-  Future<Uint8List> buildPdfBytes(AnalysisReport report) async {
+  ///
+  /// With [photos], each finding shows the photo it came from, and the
+  /// photos follow the findings, as in the app's report.
+  Future<Uint8List> buildPdfBytes(
+    AnalysisReport report, {
+    List<CapturePhoto> photos = const [],
+  }) async {
     final pdf = pw.Document(
       title: 'First Sign Exterior Screening Report',
       author: 'First Sign',
@@ -153,6 +189,17 @@ class ReportPdfService {
     final scoreColor = _PdfLux.scoreAccent(report.overallScore);
     final ordered = report.issuesByPriority;
 
+    final photoImages = await _loadPhotos(photos);
+    pw.MemoryImage? imageForIssue(AnalysisIssue issue) {
+      final shot = FindingRetakeService.primaryEvidencePhoto(
+        issue: issue,
+        photos: photos,
+      );
+      if (shot == null) return null;
+      final i = photos.indexOf(shot);
+      return i < 0 ? null : photoImages[i];
+    }
+
     pdf.addPage(
       pw.MultiPage(
         pageTheme: pw.PageTheme(
@@ -177,7 +224,8 @@ class ReportPdfService {
         },
         footer: (context) => _pageFooter(context, companyName: companyName),
         build: (context) {
-          final avgConf = _avgConfidence(report);
+          // Same order as the app's report: the answer first, then each
+          // finding with its photo, then the background.
           final widgets = <pw.Widget>[
             _brandHeader(
               companyName: companyName,
@@ -191,27 +239,12 @@ class ReportPdfService {
               report: report,
             ),
             pw.SizedBox(height: 26),
-            _scoreHero(
-              report: report,
-              scoreColor: scoreColor,
-              avgConfidence: avgConf,
-            ),
+            _scoreHero(report: report, scoreColor: scoreColor),
             pw.SizedBox(height: 16),
             _metaStatsRow(report: report, findings: ordered.length),
             pw.SizedBox(height: 32),
-            _sectionHeader('Screening story'),
-            pw.SizedBox(height: 14),
-          ];
-
-          for (final chapter in report.storyChapters) {
-            widgets.add(_storyChapter(chapter));
-            widgets.add(pw.SizedBox(height: 12));
-          }
-
-          widgets.addAll([
-            pw.SizedBox(height: 20),
             _sectionHeader(
-              'Priority findings',
+              'What to fix',
               trailing: ordered.isEmpty
                   ? null
                   : '${ordered.length} finding${ordered.length == 1 ? '' : 's'}',
@@ -219,8 +252,8 @@ class ReportPdfService {
             pw.SizedBox(height: 8),
             pw.Text(
               ordered.isEmpty
-                  ? 'No priority items in this screening pass.'
-                  : 'Ordered by urgency - highest priority first.',
+                  ? 'Nothing stood out in these photos.'
+                  : 'Most urgent first.',
               style: pw.TextStyle(
                 fontSize: 9.5,
                 color: _PdfLux.muted,
@@ -228,13 +261,19 @@ class ReportPdfService {
               ),
             ),
             pw.SizedBox(height: 16),
-          ]);
+          ];
 
           if (ordered.isEmpty) {
             widgets.add(_emptyFindingsCard());
           } else {
             for (var i = 0; i < ordered.length; i++) {
-              widgets.add(_findingCard(issue: ordered[i], index: i + 1));
+              widgets.add(
+                _findingCard(
+                  issue: ordered[i],
+                  index: i + 1,
+                  photo: imageForIssue(ordered[i]),
+                ),
+              );
               widgets.add(pw.SizedBox(height: 14));
             }
           }
@@ -244,6 +283,42 @@ class ReportPdfService {
             _sectionHeader('Planning range'),
             pw.SizedBox(height: 14),
             _planningRangeCard(report),
+          ]);
+
+          final shown = [
+            for (var i = 0; i < photos.length; i++)
+              if (photoImages[i] != null) (photos[i], photoImages[i]!),
+          ];
+          if (shown.isNotEmpty) {
+            widgets.addAll([
+              pw.SizedBox(height: 24),
+              _sectionHeader(
+                'Photos',
+                trailing:
+                    '${shown.length} photo${shown.length == 1 ? '' : 's'}',
+              ),
+              pw.SizedBox(height: 14),
+            ]);
+            // One row of three at a time, so rows can move to the next page.
+            for (var i = 0; i < shown.length; i += 3) {
+              widgets.add(_photoRow(shown.skip(i).take(3).toList()));
+              widgets.add(pw.SizedBox(height: 12));
+            }
+          }
+
+          if (report.storyChapters.isNotEmpty) {
+            widgets.addAll([
+              pw.SizedBox(height: 20),
+              _sectionHeader('Overview'),
+              pw.SizedBox(height: 14),
+            ]);
+            for (final chapter in report.storyChapters) {
+              widgets.add(_storyChapter(chapter));
+              widgets.add(pw.SizedBox(height: 12));
+            }
+          }
+
+          widgets.addAll([
             pw.SizedBox(height: 20),
             _disclaimerCard(),
             pw.SizedBox(height: 18),
@@ -268,11 +343,6 @@ class ReportPdfService {
 
   // ── Layout building blocks ───────────────────────────────────────────────
 
-  int _avgConfidence(AnalysisReport report) {
-    if (report.issues.isEmpty) return 0;
-    final sum = report.issues.fold<int>(0, (a, i) => a + i.confidence);
-    return (sum / report.issues.length).round();
-  }
 
   pw.Widget _brandHeader({
     required String companyName,
@@ -568,7 +638,6 @@ class ReportPdfService {
   pw.Widget _scoreHero({
     required AnalysisReport report,
     required PdfColor scoreColor,
-    required int avgConfidence,
   }) {
     return pw.Container(
       width: double.infinity,
@@ -669,21 +738,6 @@ class ReportPdfService {
               ),
             ),
           ),
-          pw.SizedBox(height: 16),
-          // Ring legend
-          pw.Row(
-            mainAxisAlignment: pw.MainAxisAlignment.center,
-            children: [
-              _ringLegend(color: scoreColor, label: 'Condition'),
-              pw.SizedBox(width: 18),
-              _ringLegend(
-                color: _PdfLux.goldLine,
-                label: avgConfidence > 0
-                    ? 'Avg. confidence $avgConfidence%'
-                    : 'Avg. confidence',
-              ),
-            ],
-          ),
           pw.SizedBox(height: 18),
           pw.Container(
             height: 2.5,
@@ -709,7 +763,8 @@ class ReportPdfService {
           pw.Padding(
             padding: const pw.EdgeInsets.symmetric(horizontal: 10),
             child: pw.Text(
-              pdfSafe(report.scoreMeaning),
+              // The same one-line answer as the top of the app's report.
+              pdfSafe(report.heroVerdict),
               textAlign: pw.TextAlign.center,
               style: pw.TextStyle(
                 fontSize: 10.5,
@@ -961,7 +1016,53 @@ class ReportPdfService {
     );
   }
 
-  pw.Widget _findingCard({required AnalysisIssue issue, required int index}) {
+  /// Below this, a finding card says how sure the check was (as the app does).
+  static const _showConfidenceBelow = 80;
+
+  pw.Widget _photoRow(List<(CapturePhoto, pw.MemoryImage)> items) {
+    return pw.Row(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < 3; i++) ...[
+          if (i > 0) pw.SizedBox(width: 10),
+          pw.Expanded(
+            child: i >= items.length
+                ? pw.SizedBox()
+                : pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.ClipRRect(
+                        horizontalRadius: 8,
+                        verticalRadius: 8,
+                        child: pw.SizedBox(
+                          height: 118,
+                          width: double.infinity,
+                          child: pw.Image(items[i].$2, fit: pw.BoxFit.cover),
+                        ),
+                      ),
+                      pw.SizedBox(height: 4),
+                      pw.Text(
+                        pdfSafe(items[i].$1.label),
+                        maxLines: 1,
+                        style: pw.TextStyle(
+                          fontSize: 8.5,
+                          color: _PdfLux.body,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  pw.Widget _findingCard({
+    required AnalysisIssue issue,
+    required int index,
+    pw.MemoryImage? photo,
+  }) {
     final sevColor = _PdfLux.severityColor(issue.severity);
     final sevSoft = _PdfLux.severitySoft(issue.severity);
 
@@ -1023,7 +1124,7 @@ class ReportPdfService {
                           crossAxisAlignment: pw.CrossAxisAlignment.start,
                           children: [
                             pw.Text(
-                              pdfSafe(issue.title),
+                              pdfSafe(issue.homeownerTitle),
                               style: pw.TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: pw.FontWeight.bold,
@@ -1062,17 +1163,30 @@ class ReportPdfService {
                       _severityChip(issue.severity, sevColor, sevSoft),
                     ],
                   ),
+                  if (photo != null) ...[
+                    pw.SizedBox(height: 12),
+                    pw.ClipRRect(
+                      horizontalRadius: 8,
+                      verticalRadius: 8,
+                      child: pw.SizedBox(
+                        height: 170,
+                        width: double.infinity,
+                        child: pw.Image(photo, fit: pw.BoxFit.cover),
+                      ),
+                    ),
+                  ],
                   pw.SizedBox(height: 12),
                   pw.Wrap(
                     spacing: 6,
                     runSpacing: 6,
                     children: [
-                      _metaPill(
-                        label: 'Confidence',
-                        value: '${issue.confidence}%',
-                        accent: _PdfLux.teal,
-                        soft: _PdfLux.tealMist,
-                      ),
+                      if (issue.confidence < _showConfidenceBelow)
+                        _metaPill(
+                          label: '${issue.confidence}% sure',
+                          value: '',
+                          accent: _PdfLux.teal,
+                          soft: _PdfLux.tealMist,
+                        ),
                       if (issue.needsCloserPhoto)
                         _metaPill(
                           label: 'Needs closer photos',
@@ -1355,15 +1469,6 @@ class ReportPdfService {
                         color: _PdfLux.charcoalMid,
                       ),
                     ),
-                    pw.SizedBox(height: 2),
-                    pw.Text(
-                      pdfSafe(AnalysisReport.screeningBadge),
-                      style: pw.TextStyle(
-                        fontSize: 7.5,
-                        color: _PdfLux.muted,
-                        letterSpacing: 0.1,
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -1386,15 +1491,22 @@ class ReportPdfService {
   ///
   /// - **Web:** triggers a browser download
   /// - **Mobile / desktop:** opens the system share sheet when available
-  Future<bool> sharePdf(AnalysisReport report, {String? filename}) async {
-    final bytes = await buildPdfBytes(report);
+  Future<bool> sharePdf(
+    AnalysisReport report, {
+    String? filename,
+    List<CapturePhoto> photos = const [],
+  }) async {
+    final bytes = await buildPdfBytes(report, photos: photos);
     final name = filename ?? defaultFileName(report: report);
     return Printing.sharePdf(bytes: bytes, filename: name);
   }
 
   /// Open the system print / PDF preview dialog.
-  Future<void> printPdf(AnalysisReport report) async {
-    final bytes = await buildPdfBytes(report);
+  Future<void> printPdf(
+    AnalysisReport report, {
+    List<CapturePhoto> photos = const [],
+  }) async {
+    final bytes = await buildPdfBytes(report, photos: photos);
     await Printing.layoutPdf(
       onLayout: (_) async => bytes,
       name: defaultFileName(report: report),
@@ -1406,12 +1518,13 @@ class ReportPdfService {
     AnalysisReport report, {
     PdfExportAction action = PdfExportAction.share,
     String? filename,
+    List<CapturePhoto> photos = const [],
   }) async {
     switch (action) {
       case PdfExportAction.share:
-        return sharePdf(report, filename: filename);
+        return sharePdf(report, filename: filename, photos: photos);
       case PdfExportAction.print:
-        await printPdf(report);
+        await printPdf(report, photos: photos);
         return true;
     }
   }

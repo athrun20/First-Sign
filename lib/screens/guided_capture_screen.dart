@@ -1123,7 +1123,7 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
               ? 'Fix this finding'
               : _isQuickScan
               ? 'Quick Scan'
-              : 'Guided capture',
+              : 'Full Scan',
           style: GoogleFonts.inter(
             fontWeight: FontWeight.w700,
             fontSize: _isQuickScan ? 17 : null,
@@ -1723,7 +1723,7 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
               ready
                   ? 'Optional: refine the area tag below, then continue for a focused single-angle screening.'
                   : 'Photograph any exterior concern — wall, roof, or close-up. '
-                        'Single-angle screening is faster; a full 6-shot set is more thorough.',
+                        'Single-angle screening is faster; a Full Scan is more thorough.',
               style: GoogleFonts.inter(
                 fontSize: 13,
                 color: _QsLux.body,
