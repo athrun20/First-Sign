@@ -20,11 +20,15 @@ class _WebPhotoDropListener implements PhotoDropListener {
     _over = _handleOver.toJS;
     _leave = _handleLeave.toJS;
     _dropFn = _handleDrop.toJS;
-    web.window.addEventListener('dragenter', _enter);
-    web.window.addEventListener('dragover', _over);
-    web.window.addEventListener('dragleave', _leave);
-    web.window.addEventListener('drop', _dropFn);
+    // Capture phase: the window hears each drag event before the page's
+    // own elements do, so the Flutter view can't swallow it first.
+    web.window.addEventListener('dragenter', _enter, _capture);
+    web.window.addEventListener('dragover', _over, _capture);
+    web.window.addEventListener('dragleave', _leave, _capture);
+    web.window.addEventListener('drop', _dropFn, _capture);
   }
+
+  static final JSBoolean _capture = true.toJS;
 
   final PhotoDragHover _onHover;
   final PhotoDropHandler _onDrop;
@@ -39,9 +43,12 @@ class _WebPhotoDropListener implements PhotoDropListener {
   bool _disposed = false;
 
   bool _carriesFiles(web.DragEvent e) {
-    final types = e.dataTransfer?.types.toDart;
-    if (types == null) return false;
-    return types.any((t) => t.toDart == 'Files');
+    final transfer = e.dataTransfer;
+    if (transfer == null) return false;
+    // Some browsers list no types until the drop; treat an empty list as
+    // possibly files rather than ignoring the drag.
+    final types = transfer.types.toDart;
+    return types.isEmpty || types.any((t) => t.toDart == 'Files');
   }
 
   void _handleEnter(web.DragEvent e) {
@@ -69,6 +76,7 @@ class _WebPhotoDropListener implements PhotoDropListener {
     final files = e.dataTransfer?.files;
     if (files == null || files.length == 0) return;
     e.preventDefault();
+    e.stopPropagation();
     _depth = 0;
     _onHover(false);
 
@@ -100,9 +108,9 @@ class _WebPhotoDropListener implements PhotoDropListener {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    web.window.removeEventListener('dragenter', _enter);
-    web.window.removeEventListener('dragover', _over);
-    web.window.removeEventListener('dragleave', _leave);
-    web.window.removeEventListener('drop', _dropFn);
+    web.window.removeEventListener('dragenter', _enter, _capture);
+    web.window.removeEventListener('dragover', _over, _capture);
+    web.window.removeEventListener('dragleave', _leave, _capture);
+    web.window.removeEventListener('drop', _dropFn, _capture);
   }
 }
