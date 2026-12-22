@@ -135,6 +135,14 @@ class CaptureAssistantService {
     }
 
     if (filledRequired >= requiredTotal) {
+      final optionalEmpty = slots
+          .where((s) => !s.def.required && !s.isReady)
+          .map((s) => s.def.shortLabel.toLowerCase())
+          .toList();
+      if (optionalEmpty.isNotEmpty) {
+        return 'All four sides are in. You can review now, or add the optional '
+            '${optionalEmpty.join(' and ')} photo${optionalEmpty.length == 1 ? '' : 's'} first.';
+      }
       if (extraCount == 0) {
         return 'Checklist complete. Optional: add a close-up of any trouble spot.';
       }
@@ -163,10 +171,10 @@ class CaptureAssistantService {
     final nextId = focusId ?? nextEmpty?.def.id;
 
     if (nextId == CaptureShotId.roof) {
-      return 'Next up: roof & eaves from the ground — no ladder needed.';
+      return 'Roof & eaves is optional. A ground-level shot helps if you can get one, no ladder needed.';
     }
     if (nextId == CaptureShotId.problemCloseup) {
-      return 'Almost done — capture one clear close-up of any issue you see.';
+      return 'Close-up is optional. Add one if you see a crack, stain, or damaged spot.';
     }
     if (nextId == CaptureShotId.rear) {
       return 'Walk to the back when you can — rear elevation catches a lot of wear.';
@@ -177,7 +185,7 @@ class CaptureAssistantService {
       return 'Nice start. Side shots help the AI compare elevations.';
     }
     if (remaining == 1) {
-      return 'One shot left — you\'re almost ready for AI analysis.';
+      return 'One side left, then you\'re ready for the AI check.';
     }
     return '$filledRequired of $requiredTotal ready · $remaining left. Keep the camera level.';
   }

@@ -19,6 +19,9 @@ dependencies:
   pdf: ^3.11.1
   printing: ^5.13.0
   shared_preferences: ^2.5.5
+  # Browser APIs for dragging photos into the web app (already used by
+  # image_picker on the web).
+  web: ^1.1.1
 
 dev_dependencies:
   flutter_test:

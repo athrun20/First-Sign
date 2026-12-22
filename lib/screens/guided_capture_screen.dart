@@ -8,10 +8,13 @@ import 'package:image_picker/image_picker.dart';
 import '../models/capture_models.dart';
 import '../services/capture_assistant_service.dart';
 import '../services/capture_draft_store.dart';
+import '../services/photo_drop.dart';
+import '../services/photo_labeling.dart';
 import '../services/photo_quality_service.dart';
 import '../services/storage_exception.dart';
 import '../theme/app_lux.dart';
 import '../widgets/closer_photo_tip.dart';
+import '../widgets/label_photos_sheet.dart';
 import '../widgets/smart_capture_assistant.dart';
 import 'photo_review_screen.dart';
 
@@ -80,6 +83,10 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
   AssistantAdvice? _flashFeedback;
   Timer? _flashTimer;
 
+  /// Web only: photos dragged from the computer onto the page.
+  PhotoDropListener? _dropListener;
+  bool _dragHover = false;
+
   bool get _isQuickScan => widget.singlePhotoMode && !widget.retakeMode;
 
   QuickScanAreaOption get _quickArea =>
@@ -112,9 +119,16 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
         if (areaIdx >= 0) _quickAreaIndex = areaIdx;
       }
     } else {
-      final empty = _slots.indexWhere((s) => !s.isReady);
+      final empty = _nextEmptyIndex();
       if (empty >= 0) _focusIndex = empty;
     }
+    _dropListener = listenForPhotoDrops(
+      onHover: (hovering) {
+        if (!mounted || !_isFrontRoute) return;
+        if (_dragHover != hovering) setState(() => _dragHover = hovering);
+      },
+      onDrop: _onPhotosDropped,
+    );
     if (widget.retakeMode) {
       _flashFeedback = AssistantAdvice(
         tone: AssistantTone.progress,
@@ -146,7 +160,45 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
   @override
   void dispose() {
     _flashTimer?.cancel();
+    _dropListener?.dispose();
     super.dispose();
+  }
+
+  /// Drops only count while this screen is on top (not under photo review).
+  bool get _isFrontRoute => ModalRoute.of(context)?.isCurrent ?? true;
+
+  Future<void> _onPhotosDropped(List<XFile> images, int skipped) async {
+    if (!mounted) return;
+    if (_dragHover) setState(() => _dragHover = false);
+    if (!_isFrontRoute) return;
+    if (images.isEmpty) {
+      if (skipped > 0) _toast('Only photo files can be added.');
+      return;
+    }
+    if (skipped > 0) {
+      _toast(
+        'Skipped $skipped file${skipped == 1 ? '' : 's'} that '
+        '${skipped == 1 ? 'isn’t a photo' : 'aren’t photos'}.',
+      );
+    }
+    if (_isQuickScan) {
+      await _assignToSlot(0, images.first);
+      return;
+    }
+    if (widget.retakeMode) {
+      await _assignToSlot(_focusIndex, images.first);
+      return;
+    }
+    await _labelAndPlace(images);
+  }
+
+  /// Empty slot to coach next: required sides first, then optional ones.
+  int _nextEmptyIndex() {
+    final firstRequired = _slots.indexWhere(
+      (s) => s.def.required && !s.isReady,
+    );
+    if (firstRequired >= 0) return firstRequired;
+    return _slots.indexWhere((s) => !s.isReady);
   }
 
   void _setFlashFeedback(
@@ -244,6 +296,16 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
         _extraCloseups.every((e) => e.isReady);
   }
 
+  /// What still blocks Continue in a full scan, in plain words.
+  String get _missingRequiredHint {
+    final missing = _slots
+        .where((s) => s.def.required && !s.isReady)
+        .map((s) => s.def.shortLabel)
+        .toList();
+    if (missing.isEmpty) return 'Finish photo checks before continuing.';
+    return 'Still need: ${missing.join(', ')}. Roof and close-up are optional.';
+  }
+
   List<CapturePhoto> get _allCapturePhotos {
     final list = <CapturePhoto>[];
     for (final s in _slots) {
@@ -289,7 +351,7 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
   CaptureSlot get _focusSlot => _slots[_focusIndex.clamp(0, _slots.length - 1)];
 
   void _focusNextEmpty() {
-    final empty = _slots.indexWhere((s) => !s.isReady);
+    final empty = _nextEmptyIndex();
     if (empty >= 0) {
       _setFocus(empty);
     }
@@ -373,7 +435,7 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
 
     // Advance focus to next empty when this slot is good.
     if (accepted) {
-      final next = _slots.indexWhere((s) => !s.isReady);
+      final next = _nextEmptyIndex();
       if (next >= 0 && next != index) {
         // Brief pause so user sees feedback, then coach the next shot.
         await Future<void>.delayed(const Duration(milliseconds: 450));
@@ -630,38 +692,98 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
     });
   }
 
-  /// Multi-select: fills empty required slots in order, then extras.
+  /// Multi-select: pick several photos, then say which side each shows.
   Future<void> _pickMultiFromGallery() async {
+    var files = <XFile>[];
     await _withBusy('Opening gallery…', () async {
       try {
-        final files = await _picker.pickMultiImage(
+        files = await _picker.pickMultiImage(
           imageQuality: kIsWeb ? null : 88,
           maxWidth: kIsWeb ? null : 2400,
           requestFullMetadata: false,
         );
-        if (files.isEmpty || !mounted) return;
-
-        var cursor = 0;
-        for (var i = 0; i < _slots.length && cursor < files.length; i++) {
-          if (_slots[i].isReady) continue;
-          await _assignToSlot(i, files[cursor]);
-          cursor++;
-          if (!mounted) return;
-        }
-        // Remaining → extra close-ups
-        while (cursor < files.length) {
-          await _addExtraCloseup(files[cursor]);
-          cursor++;
-          if (!mounted) return;
-        }
-        if (mounted) {
-          _toast('Photos added to empty checklist slots.');
-          _focusNextEmpty();
-        }
       } catch (e) {
         _toast('Could not pick photos: $e');
       }
     });
+    if (files.isEmpty || !mounted) return;
+    await _labelAndPlace(files);
+  }
+
+  /// Checks a batch of photos, asks once which side each one shows, then
+  /// places them. Quality notes show in that one sheet instead of a dialog
+  /// per photo.
+  Future<void> _labelAndPlace(List<XFile> files) async {
+    if (files.isEmpty) return;
+    final picked = <PickedPhoto>[];
+    await _withBusy(
+      files.length == 1 ? 'Checking photo…' : 'Checking ${files.length} photos…',
+      () async {
+        for (final f in files) {
+          picked.add(
+            PickedPhoto(file: f, quality: await PhotoQualityService.check(f)),
+          );
+        }
+      },
+    );
+    if (!mounted) return;
+    if (picked.length != files.length) return;
+
+    final checklist = [for (final s in _slots) s.def];
+    final filled = <CaptureShotId>{
+      for (final s in _slots)
+        if (s.isFilled) s.def.id,
+    };
+    final targets = await showLabelPhotosSheet(
+      context,
+      photos: picked,
+      checklist: checklist,
+      filled: filled,
+      initial: suggestPhotoTargets(
+        checklist: checklist,
+        filled: filled,
+        names: [for (final p in picked) p.file.name],
+        hardFails: [for (final p in picked) !p.quality.ok],
+      ),
+    );
+    if (targets == null || !mounted) return;
+
+    var added = 0;
+    setState(() {
+      for (var i = 0; i < picked.length && i < targets.length; i++) {
+        final target = targets[i];
+        final photo = picked[i];
+        final warned = !photo.quality.ok || photo.quality.hasWarnings;
+        if (target.kind == PhotoTargetKind.slot) {
+          final idx = _slots.indexWhere((s) => s.def.id == target.slotId);
+          if (idx >= 0) {
+            _slots[idx] = _slots[idx].copyWith(
+              photo: photo.file,
+              quality: photo.quality,
+              acceptedWithWarnings: warned,
+            );
+            added++;
+          }
+        } else if (target.kind == PhotoTargetKind.extra) {
+          _extraCloseups.add(
+            ExtraCloseup(
+              photo: photo.file,
+              quality: photo.quality,
+              acceptedWithWarnings: warned,
+            ),
+          );
+          added++;
+        }
+      }
+    });
+    await _persistDraft();
+    if (!mounted) return;
+    _toast(
+      added == 0
+          ? 'No photos added.'
+          : 'Added $added photo${added == 1 ? '' : 's'}.',
+    );
+    _focusNextEmpty();
   }
 
   Future<void> _addExtraFromCamera() async {
@@ -768,8 +890,8 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
       _focusNextEmpty();
       return;
     }
-    // Checklist complete — clear in-progress draft before review.
-    CaptureDraftStore.instance.clear();
+    // Keep the in-progress draft until the scan finishes (photo review
+    // clears it), so a closed tab or a failed AI check doesn't lose photos.
     final photos = _allCapturePhotos;
     if (_isQuickScan) {
       // Soft fade into review — keeps Quick Scan feeling intentional.
@@ -1002,18 +1124,6 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
         iconTheme: _isQuickScan
             ? const IconThemeData(color: _QsLux.charcoal)
             : null,
-        actions: [
-          if (!widget.retakeMode && !_isQuickScan)
-            IconButton(
-              tooltip: 'Multi-select from gallery',
-              onPressed: _busy ? null : _pickMultiFromGallery,
-              icon: Icon(
-                Icons.photo_library_outlined,
-                size: 20,
-                color: AppLux.charcoalMid.withValues(alpha: 0.85),
-              ),
-            ),
-        ],
       ),
       body: Stack(
         children: [
@@ -1086,7 +1196,7 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
                                   ? (_retakeFocusReady
                                         ? 'New ${_focusSlot.def.shortLabel} ready — re-run analysis'
                                         : 'Take a new ${_focusSlot.def.shortLabel} photo')
-                                  : '$_filledRequired of $_requiredTotal ready',
+                                  : '$_filledRequired of $_requiredTotal sides ready',
                               style: GoogleFonts.inter(
                                 fontSize: 15.5,
                                 fontWeight: FontWeight.w700,
@@ -1119,7 +1229,7 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Roof, walls, gutters & foundation — multi-angle screening.',
+                        'Front, back and both sides are needed. Roof and close-up photos are optional but help.',
                         style: GoogleFonts.inter(
                           fontSize: 12,
                           color: AppLux.muted,
@@ -1176,6 +1286,16 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
                               const SizedBox(height: 28),
                               _buildQuickScanAreaCard(),
                             ] else ...[
+                              if (!widget.retakeMode) ...[
+                                const SizedBox(height: 18),
+                                _AddPhotosCard(
+                                  highlighted: _dragHover,
+                                  showDropHint: _dropListener != null,
+                                  onPressed: _busy
+                                      ? null
+                                      : _pickMultiFromGallery,
+                                ),
+                              ],
                               const SizedBox(height: 22),
                               Text(
                                 'CHECKLIST',
@@ -1351,7 +1471,7 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
                                   ? 'Capture a new ${_focusSlot.def.shortLabel} shot, then re-run analysis.'
                                   : _isQuickScan
                                   ? 'Add one clear photo to continue.'
-                                  : 'Complete all 6 shots to continue.',
+                                  : _missingRequiredHint,
                               textAlign: TextAlign.center,
                               style: GoogleFonts.inter(
                                 fontSize: 12,
@@ -1420,6 +1540,45 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
               ),
             ],
           ),
+          if (_dragHover && !_busy)
+            IgnorePointer(
+              child: Container(
+                key: const Key('photo-drop-overlay'),
+                color: AppLux.teal.withValues(alpha: 0.14),
+                alignment: Alignment.center,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 18,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppLux.surface,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: AppLux.teal, width: 1.5),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.file_download_outlined,
+                        color: AppLux.teal,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        _isQuickScan || widget.retakeMode
+                            ? 'Drop the photo to add it'
+                            : 'Drop photos to add them',
+                        style: GoogleFonts.inter(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AppLux.charcoal,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           if (_busy)
             Container(
               color: Colors.black.withValues(alpha: _isQuickScan ? 0.28 : 0.25),
@@ -1810,13 +1969,31 @@ class _SlotTile extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        slot.def.title,
-                        style: GoogleFonts.inter(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppLux.charcoal,
-                        ),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              slot.def.title,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.inter(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppLux.charcoal,
+                              ),
+                            ),
+                          ),
+                          if (!slot.def.required) ...[
+                            const SizedBox(width: 8),
+                            Text(
+                              'Optional',
+                              style: GoogleFonts.inter(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppLux.muted,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -1921,6 +2098,78 @@ class _ExtraThumb extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// One clear way to add several photos at once (and drop them on a PC).
+class _AddPhotosCard extends StatelessWidget {
+  const _AddPhotosCard({
+    required this.highlighted,
+    required this.showDropHint,
+    required this.onPressed,
+  });
+
+  final bool highlighted;
+  final bool showDropHint;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedContainer(
+      key: const Key('add-photos-card'),
+      duration: const Duration(milliseconds: 160),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+      decoration: BoxDecoration(
+        color: highlighted ? AppLux.tealMist : AppLux.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: highlighted
+              ? AppLux.teal
+              : AppLux.teal.withValues(alpha: 0.28),
+          width: highlighted ? 1.5 : 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Already have photos?',
+            style: GoogleFonts.inter(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w700,
+              color: AppLux.charcoal,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            showDropHint
+                ? 'Pick several at once, or drag them from your computer onto '
+                      'this page. You’ll say which side each one shows.'
+                : 'Pick several at once. You’ll say which side each one shows.',
+            style: GoogleFonts.inter(
+              fontSize: 12.5,
+              height: 1.4,
+              color: AppLux.body,
+            ),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            key: const Key('add-photos-button'),
+            onPressed: onPressed,
+            icon: const Icon(Icons.add_photo_alternate_outlined, size: 19),
+            label: const Text('Add photos'),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppLux.teal,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(double.infinity, 46),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

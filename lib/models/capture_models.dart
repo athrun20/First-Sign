@@ -1,6 +1,8 @@
 import 'package:image_picker/image_picker.dart';
 
-/// Required exterior shot types for a guided homeowner capture.
+/// Exterior shot types for a guided homeowner capture.
+///
+/// The four sides are required; roof and close-up are optional.
 enum CaptureShotId { front, left, right, rear, roof, problemCloseup }
 
 /// A photo tagged with its checklist slot for analysis + report binding.
@@ -115,6 +117,7 @@ const List<CaptureShotDef> kGuidedShotChecklist = [
     shortLabel: 'Roof',
     tip: 'Aim up at the roof field, ridge, or eave line (gutters help).',
     howTo: 'Safe ground-level shot is fine — no ladders needed.',
+    required: false,
   ),
   CaptureShotDef(
     id: CaptureShotId.problemCloseup,
@@ -122,6 +125,7 @@ const List<CaptureShotDef> kGuidedShotChecklist = [
     shortLabel: 'Close-up',
     tip: 'Any crack, stain, missing shingle, or soft wood you already notice.',
     howTo: 'Fill the frame with the issue, in good light if possible.',
+    required: false,
   ),
 ];
 

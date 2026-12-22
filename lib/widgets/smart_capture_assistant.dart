@@ -148,7 +148,8 @@ class _SmartCaptureAssistantState extends State<SmartCaptureAssistant> {
                       Text(
                         widget.filled
                             ? 'Quality · ${widget.shot.shortLabel}'
-                            : '${widget.shot.shortLabel} · shot ${widget.shotNumber} of ${widget.totalShots}',
+                            : '${widget.shot.shortLabel} · shot ${widget.shotNumber} of ${widget.totalShots}'
+                                  '${widget.shot.required ? '' : ' · optional'}',
                         style: GoogleFonts.inter(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w500,

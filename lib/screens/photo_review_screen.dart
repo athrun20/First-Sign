@@ -1,8 +1,9 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show Timer, unawaited;
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../models/analysis_stage.dart';
 import '../models/capture_models.dart';
 import '../services/capture_draft_store.dart';
 import '../services/exterior_analysis_service.dart';
@@ -32,16 +33,38 @@ class PhotoReviewScreen extends StatefulWidget {
 class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
   bool _analyzing = false;
 
+  /// Bumped on every run and on Cancel, so a late answer from a cancelled
+  /// run is ignored instead of opening a report.
+  int _runId = 0;
+  AnalysisStage? _stage;
+  DateTime? _startedAt;
+
+  /// Why the last run stopped, shown on the screen until the next try.
+  String? _error;
+
   bool get _isQuickScan => widget.photos.length == 1;
 
   Future<void> _runAnalysis() async {
     if (_analyzing) return;
-    setState(() => _analyzing = true);
+    final runId = ++_runId;
+    setState(() {
+      _analyzing = true;
+      _error = null;
+      _stage = AnalysisStage.readingPhotos;
+      _startedAt = DateTime.now();
+    });
+
+    void onStage(AnalysisStage stage) {
+      if (!mounted || runId != _runId) return;
+      setState(() => _stage = stage);
+    }
 
     try {
       final report = await ExteriorAnalysisService().analyzeCapture(
         widget.photos,
+        onStage: onStage,
       );
+      if (!mounted || runId != _runId) return;
       // Persist for homeowner history (photos compressed).
       final saved = await ReportStore.instance.saveFromCapture(
         report: report,
@@ -50,6 +73,7 @@ class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
       // Analysis finished — drop in-progress capture draft.
       await CaptureDraftStore.instance.clear();
       if (!mounted) return;
+      if (runId != _runId) return;
 
       final route = PageRouteBuilder<void>(
         transitionDuration: Duration(milliseconds: _isQuickScan ? 480 : 320),
@@ -82,41 +106,93 @@ class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
     } on AiCheckUnavailableException catch (e) {
       // No report and nothing saved: the photos and draft stay so the
       // homeowner can run the same scan again.
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.userMessage),
-          backgroundColor: Colors.orange.shade800,
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 10),
-          action: SnackBarAction(
-            label: 'Try again',
-            textColor: Colors.white,
-            onPressed: _runAnalysis,
-          ),
-        ),
-      );
+      _showError(runId, e.userMessage);
     } on StorageFullException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.userMessage),
-          backgroundColor: Colors.orange.shade800,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      _showError(runId, e.userMessage);
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Analysis failed: $e'),
-          backgroundColor: Colors.red,
-          behavior: SnackBarBehavior.floating,
-        ),
+      _showError(
+        runId,
+        'Something went wrong while checking your photos, so there’s no '
+        'result yet. Your photos are still here. Details: $e',
       );
     } finally {
-      if (mounted) setState(() => _analyzing = false);
+      if (mounted && runId == _runId) {
+        setState(() {
+          _analyzing = false;
+          _stage = null;
+        });
+      }
     }
+  }
+
+  void _showError(int runId, String message) {
+    if (!mounted || runId != _runId) return;
+    setState(() => _error = message);
+  }
+
+  /// Stops waiting. The request may still finish in the background, but its
+  /// answer is ignored and nothing is saved.
+  void _cancelAnalysis() {
+    if (!_analyzing) return;
+    setState(() {
+      _runId++;
+      _analyzing = false;
+      _stage = null;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Stopped. Your photos are still here.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Widget _buildErrorCard() {
+    return Container(
+      key: const Key('scan-error-card'),
+      margin: const EdgeInsets.fromLTRB(20, 8, 20, 4),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF7ED),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppLux.warning.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.error_outline_rounded,
+            color: AppLux.warning,
+            size: 22,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'The check didn’t finish',
+                  style: GoogleFonts.inter(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppLux.charcoal,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _error ?? '',
+                  style: GoogleFonts.inter(
+                    fontSize: 12.5,
+                    height: 1.4,
+                    color: AppLux.body,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -147,6 +223,7 @@ class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (_error != null) _buildErrorCard(),
               if (quick && shot != null)
                 Expanded(child: _buildQuickScanReview(shot))
               else ...[
@@ -222,7 +299,11 @@ class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
                       onPressed: _analyzing ? null : _runAnalysis,
                       style: AppLux.primaryButton(minHeight: 52),
                       child: Text(
-                        _analyzing ? 'Analyzing…' : 'Analyze with AI',
+                        _analyzing
+                            ? 'Analyzing…'
+                            : _error != null
+                            ? 'Try again'
+                            : 'Analyze with AI',
                         style: GoogleFonts.inter(fontWeight: FontWeight.w700),
                       ),
                     ),
@@ -232,12 +313,11 @@ class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
             ],
           ),
           if (_analyzing)
-            _AnalysisLoadingOverlay(
+            AnalysisWaitOverlay(
               photoCount: count,
-              usingVision: ExteriorAnalysisService().hasVisionKey,
-              usingAi: ExteriorAnalysisService().hasAiPhotoReview,
-              quickScan: quick,
-              areaLabel: shot?.label,
+              stage: _stage,
+              startedAt: _startedAt ?? DateTime.now(),
+              onCancel: _cancelAnalysis,
             ),
         ],
       ),
@@ -413,7 +493,11 @@ class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
                 elevation: 0,
               ),
               child: Text(
-                _analyzing ? 'Screening…' : 'Run Quick Scan analysis',
+                _analyzing
+                    ? 'Screening…'
+                    : _error != null
+                    ? 'Try again'
+                    : 'Run Quick Scan analysis',
                 style: GoogleFonts.inter(
                   fontWeight: FontWeight.w700,
                   fontSize: 15.5,
@@ -428,275 +512,165 @@ class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
   }
 }
 
-/// Polished multi-step loading overlay shown while AI analysis runs.
-class _AnalysisLoadingOverlay extends StatefulWidget {
-  final int photoCount;
-  final bool usingVision;
-  final bool usingAi;
-  final bool quickScan;
-  final String? areaLabel;
-
-  const _AnalysisLoadingOverlay({
+/// What the homeowner sees while a scan runs: the real stage, how long it
+/// has taken, and a way out.
+///
+/// Replaces the old overlay, whose steps advanced on a timer and then sat on
+/// the last one for as long as the AI service took.
+class AnalysisWaitOverlay extends StatefulWidget {
+  const AnalysisWaitOverlay({
+    super.key,
     required this.photoCount,
-    required this.usingVision,
-    this.usingAi = false,
-    this.quickScan = false,
-    this.areaLabel,
+    required this.stage,
+    required this.startedAt,
+    required this.onCancel,
   });
 
+  final int photoCount;
+  final AnalysisStage? stage;
+  final DateTime startedAt;
+  final VoidCallback onCancel;
+
+  /// After this long, the screen says the AI service is slow.
+  static const slowAfter = Duration(seconds: 45);
+
+  static String stageLabel(AnalysisStage? stage) {
+    switch (stage) {
+      case null:
+      case AnalysisStage.readingPhotos:
+        return 'Getting your photos ready';
+      case AnalysisStage.preparingPhotos:
+        return 'Shrinking the photos to send';
+      case AnalysisStage.waitingForAi:
+        return 'Waiting for the AI check';
+      case AnalysisStage.aiBusyRetrying:
+        return 'The AI service is busy, so the app is asking again';
+      case AnalysisStage.onDeviceCheck:
+        return 'Checking the photos on this device';
+    }
+  }
+
+  static String hint(AnalysisStage? stage, Duration elapsed) {
+    final waitingOnAi =
+        stage == AnalysisStage.waitingForAi ||
+        stage == AnalysisStage.aiBusyRetrying;
+    if (waitingOnAi && elapsed >= slowAfter) {
+      return 'The AI service is slow right now. It can take a few minutes, '
+          'or you can cancel and try again later.';
+    }
+    return 'This usually takes under a minute.';
+  }
+
+  static String formatElapsed(Duration d) {
+    final m = d.inMinutes;
+    final s = d.inSeconds % 60;
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
   @override
-  State<_AnalysisLoadingOverlay> createState() =>
-      _AnalysisLoadingOverlayState();
+  State<AnalysisWaitOverlay> createState() => _AnalysisWaitOverlayState();
 }
 
-class _AnalysisLoadingOverlayState extends State<_AnalysisLoadingOverlay>
-    with TickerProviderStateMixin {
-  late final AnimationController _pulseController;
-  late final AnimationController _stepController;
-  int _activeStep = 0;
-
-  late final List<String> _steps;
+class _AnalysisWaitOverlayState extends State<AnalysisWaitOverlay> {
+  Timer? _ticker;
 
   @override
   void initState() {
     super.initState();
-    if (widget.quickScan) {
-      final area = (widget.areaLabel ?? '').trim();
-      _steps = [
-        area.isEmpty
-            ? 'Preparing your photo'
-            : 'Preparing ${area.toLowerCase()} photo',
-        widget.usingAi
-            ? 'AI is reviewing your photo'
-            : widget.usingVision
-            ? 'Reading visual cues'
-            : 'Running on-device image analysis',
-        'Mapping findings with single-angle care',
-        'Scoring confidence & planning range',
-      ];
-    } else {
-      _steps = [
-        'Preparing ${widget.photoCount} photo${widget.photoCount == 1 ? '' : 's'}',
-        widget.usingAi
-            ? 'AI is reviewing your photos'
-            : widget.usingVision
-            ? 'Sending to Google Cloud Vision'
-            : 'Running on-device image analysis',
-        'Mapping defects & severity',
-        'Scoring confidence & planning range',
-      ];
-    }
-
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    );
-    unawaited(_pulseController.repeat(reverse: true));
-
-    _stepController =
-        AnimationController(
-          vsync: this,
-          duration: const Duration(milliseconds: 1100),
-        )..addStatusListener((status) {
-          if (status == AnimationStatus.completed) {
-            if (!mounted) return;
-            setState(() {
-              _activeStep = (_activeStep + 1).clamp(0, _steps.length - 1);
-            });
-            if (_activeStep < _steps.length - 1) {
-              _stepController.reset();
-              unawaited(_stepController.forward());
-            }
-          }
-        });
-
-    unawaited(_stepController.forward());
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
-    _pulseController.dispose();
-    _stepController.dispose();
+    _ticker?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final progress = (_activeStep + 1) / _steps.length;
-    final quick = widget.quickScan;
-    const accent = AppLux.teal;
-    const ink = AppLux.charcoal;
-    const muted = AppLux.muted;
-
-    return AnimatedOpacity(
-      opacity: 1,
-      duration: const Duration(milliseconds: 280),
+    var elapsed = DateTime.now().difference(widget.startedAt);
+    if (elapsed.isNegative) elapsed = Duration.zero;
+    final count = widget.photoCount;
+    return Container(
+      key: const Key('analysis-wait-overlay'),
+      color: AppLux.stoneDeep.withValues(alpha: 0.52),
+      alignment: Alignment.center,
       child: Container(
-        color: AppLux.stoneDeep.withValues(alpha: 0.52),
-        child: Center(
-          child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 28),
-            padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
-            decoration: BoxDecoration(
-              color: AppLux.surface,
-              borderRadius: BorderRadius.circular(AppLux.radiusHero),
-              border: Border.all(
-                color: AppLux.border,
-                width: AppLux.borderWidth,
+        constraints: const BoxConstraints(maxWidth: 420),
+        margin: const EdgeInsets.symmetric(horizontal: 28),
+        padding: const EdgeInsets.fromLTRB(24, 26, 24, 18),
+        decoration: BoxDecoration(
+          color: AppLux.surface,
+          borderRadius: BorderRadius.circular(AppLux.radiusHero),
+          border: Border.all(color: AppLux.border, width: AppLux.borderWidth),
+          boxShadow: AppLux.softShadow(intensity: 1.2),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(
+              width: 34,
+              height: 34,
+              child: CircularProgressIndicator(
+                strokeWidth: 3,
+                color: AppLux.teal,
               ),
-              boxShadow: AppLux.softShadow(intensity: 1.2),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ScaleTransition(
-                  scale: Tween<double>(begin: 0.94, end: 1.0).animate(
-                    CurvedAnimation(
-                      parent: _pulseController,
-                      curve: Curves.easeInOut,
-                    ),
-                  ),
-                  child: Container(
-                    width: 72,
-                    height: 72,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          accent.withValues(alpha: 0.14),
-                          ink.withValues(alpha: 0.06),
-                        ],
-                      ),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        SizedBox(
-                          width: 56,
-                          height: 56,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 3,
-                            color: accent,
-                            backgroundColor: accent.withValues(alpha: 0.12),
-                          ),
-                        ),
-                        Icon(
-                          quick ? Icons.bolt_rounded : Icons.auto_awesome,
-                          color: accent,
-                          size: 24,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 22),
-                Text(
-                  quick
-                      ? 'Screening your Quick Scan'
-                      : 'AI is analyzing your exterior',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 17.5,
-                    fontWeight: FontWeight.w700,
-                    color: ink,
-                    letterSpacing: -0.25,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 320),
-                  child: Text(
-                    _steps[_activeStep],
-                    key: ValueKey(_activeStep),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      color: muted,
-                      height: 1.4,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 22),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(AppLux.radiusPill),
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 0, end: progress),
-                    duration: const Duration(milliseconds: 500),
-                    curve: Curves.easeOutCubic,
-                    builder: (context, value, _) {
-                      return LinearProgressIndicator(
-                        value: value,
-                        minHeight: 6,
-                        backgroundColor: AppLux.border,
-                        valueColor: const AlwaysStoppedAnimation<Color>(accent),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 18),
-                ...List.generate(_steps.length, (i) {
-                  final done = i < _activeStep;
-                  final active = i == _activeStep;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Row(
-                      children: [
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 280),
-                          width: 20,
-                          height: 20,
-                          decoration: BoxDecoration(
-                            color: done
-                                ? accent
-                                : active
-                                ? accent.withValues(alpha: 0.12)
-                                : AppLux.bg,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: done || active ? accent : AppLux.border,
-                            ),
-                          ),
-                          child: done
-                              ? const Icon(
-                                  Icons.check_rounded,
-                                  size: 12,
-                                  color: Colors.white,
-                                )
-                              : active
-                              ? Center(
-                                  child: Container(
-                                    width: 6,
-                                    height: 6,
-                                    decoration: const BoxDecoration(
-                                      color: accent,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                )
-                              : null,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            _steps[i],
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: active
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                              color: done || active ? ink : muted,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }),
-              ],
+            const SizedBox(height: 18),
+            Text(
+              count == 1 ? 'Checking your photo' : 'Checking your $count photos',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.inter(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: AppLux.charcoal,
+                letterSpacing: -0.3,
+              ),
             ),
-          ),
+            const SizedBox(height: 8),
+            Text(
+              AnalysisWaitOverlay.stageLabel(widget.stage),
+              key: const Key('analysis-wait-stage'),
+              textAlign: TextAlign.center,
+              style: GoogleFonts.inter(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: AppLux.teal,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              AnalysisWaitOverlay.formatElapsed(elapsed),
+              key: const Key('analysis-wait-elapsed'),
+              style: GoogleFonts.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AppLux.muted,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              AnalysisWaitOverlay.hint(widget.stage, elapsed),
+              textAlign: TextAlign.center,
+              style: GoogleFonts.inter(
+                fontSize: 12.5,
+                height: 1.45,
+                color: AppLux.body,
+              ),
+            ),
+            const SizedBox(height: 16),
+            OutlinedButton(
+              key: const Key('analysis-wait-cancel'),
+              onPressed: widget.onCancel,
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(160, 44),
+              ),
+              child: const Text('Cancel'),
+            ),
+          ],
         ),
       ),
     );

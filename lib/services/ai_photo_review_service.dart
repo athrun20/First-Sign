@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/analysis_stage.dart';
 import '../models/analysis_models.dart';
 import '../models/capture_models.dart';
 import 'image_codec_util.dart';
@@ -218,8 +219,9 @@ class AiPhotoReviewService {
   /// caller can fall back to the on-device check.
   Future<AnalysisReport> review(
     List<Uint8List> imageBytes,
-    List<CapturePhoto> photos,
-  ) async {
+    List<CapturePhoto> photos, {
+    AnalysisStageCallback? onStage,
+  }) async {
     if (!isConfigured) {
       throw const AiPhotoReviewException('AI photo review is not configured');
     }
@@ -228,6 +230,7 @@ class AiPhotoReviewService {
       throw const AiPhotoReviewException('No photos to review');
     }
 
+    onStage?.call(AnalysisStage.preparingPhotos);
     final images = <({String caption, String mediaType, String data})>[];
     for (var i = 0; i < count; i++) {
       final prepared = await _prepareImage(imageBytes[i]);
@@ -279,6 +282,7 @@ class AiPhotoReviewService {
     Future<http.Response> send(Map<String, Object?> b) async {
       final encoded = jsonEncode(b);
       for (var attempt = 0; ; attempt++) {
+        if (attempt == 0) onStage?.call(AnalysisStage.waitingForAi);
         final http.Response r;
         try {
           r = await _http
@@ -294,6 +298,7 @@ class AiPhotoReviewService {
         if (!isBusyStatus(r.statusCode) || attempt >= busyRetryDelays.length) {
           return r;
         }
+        onStage?.call(AnalysisStage.aiBusyRetrying);
         await Future<void>.delayed(busyRetryDelays[attempt]);
       }
     }
