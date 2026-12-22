@@ -92,5 +92,10 @@ void main() {
     // Visible without scrolling.
     expect(find.text('Request a quote'), findsOneWidget);
     expect(find.text('Share PDF'), findsOneWidget);
+    // Only as tall as its buttons, not covering the report.
+    expect(
+      tester.getSize(find.byKey(const Key('report-action-bar'))).height,
+      lessThan(120),
+    );
   });
 }

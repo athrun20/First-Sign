@@ -2535,7 +2535,10 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          // heightFactor 1: only as tall as the buttons. A plain Center
+          // would stretch the bar over the whole screen.
           child: Center(
+            heightFactor: 1,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
               child: Row(
