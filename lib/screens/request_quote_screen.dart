@@ -1,6 +1,6 @@
 import 'dart:async' show unawaited;
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -19,6 +19,17 @@ import '../services/storage_exception.dart';
 import '../theme/app_lux.dart';
 import 'quote_confirmation_screen.dart';
 
+/// Banner text when the request could not be sent.
+///
+/// [detail] is the reason from the form service (for example an HTTP error).
+String quoteSendFailedMessage(String detail) {
+  final reason = detail.trim();
+  final lead = reason.isEmpty ? '' : '$reason ';
+  return '${lead}Your request wasn’t sent, so no contractor has it yet. '
+      'It’s saved on this device. Try sending again, or share your report '
+      'PDF with a contractor yourself.';
+}
+
 /// Homeowner form to request a contractor quote from an analysis report.
 class RequestQuoteScreen extends StatefulWidget {
   const RequestQuoteScreen({
@@ -26,11 +37,17 @@ class RequestQuoteScreen extends StatefulWidget {
     required this.report,
     this.photos = const [],
     this.savedReportId,
+    this.submitService,
   });
 
   final AnalysisReport report;
   final List<CapturePhoto> photos;
   final String? savedReportId;
+
+  /// Sends the request. Tests pass one with a fake endpoint and HTTP client;
+  /// the app leaves it null and uses the configured Formspree form.
+  @visibleForTesting
+  final QuoteSubmitService? submitService;
 
   @override
   State<RequestQuoteScreen> createState() => _RequestQuoteScreenState();
@@ -43,7 +60,11 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
   final _email = TextEditingController();
   final _address = TextEditingController();
   final _notes = TextEditingController();
-  final _quoteSubmit = QuoteSubmitService();
+  late final QuoteSubmitService _quoteSubmit =
+      widget.submitService ?? QuoteSubmitService();
+
+  /// Whether this screen can send the request anywhere (a real form endpoint).
+  bool get _canSend => _quoteSubmit.isConfigured;
 
   String _window = ContactWindows.all.first;
   bool _submitting = false;
@@ -171,7 +192,7 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
     if (!valid) return;
 
     // Unconfigured builds always save locally — never throw "not configured".
-    final forceLocal = localOnly || !QuoteSubmitConfig.isConfigured;
+    final forceLocal = localOnly || !_canSend;
 
     setState(() {
       _submitting = true;
@@ -201,32 +222,26 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
         await _persistLeadLocally(lead);
         await _goToConfirmation(lead, deliveredRemotely: true);
       } on QuoteSubmitException catch (e) {
-        // Network/config failure: keep the lead on-device so the user is not stuck.
+        // The send failed, so no one has the request yet. Keep a copy on this
+        // device and stay on this screen, so the error banner can offer
+        // "try again" or "save on this device only". Moving on to the
+        // confirmation screen here would hide the failure and the retry.
         await _persistLeadLocally(lead);
         if (!mounted) return;
         setState(() {
-          _submitError =
-              '${e.message} Your details were still saved as a local lead.';
+          _submitError = quoteSendFailedMessage(e.message);
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: const Text(
-              'Email failed — lead saved on this device. You can share a PDF from the report.',
+              'Your request didn’t send. It’s saved on this device, and you '
+              'can try again.',
             ),
             backgroundColor: Colors.orange.shade800,
             behavior: SnackBarBehavior.floating,
             duration: const Duration(seconds: 5),
-            action: SnackBarAction(
-              label: 'Done',
-              textColor: Colors.white,
-              onPressed: () {
-                unawaited(_goToConfirmation(lead, deliveredRemotely: false));
-              },
-            ),
           ),
         );
-        // Land on confirmation so the flow completes.
-        await _goToConfirmation(lead, deliveredRemotely: false);
       }
     } on StorageFullException catch (e) {
       if (!mounted) return;
@@ -315,7 +330,7 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
                       ),
                     ),
                   ),
-                  if (!QuoteSubmitConfig.isConfigured) ...[
+                  if (!_canSend) ...[
                     const SizedBox(height: 12),
                     Container(
                       width: double.infinity,
@@ -539,15 +554,15 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
                 ],
                 _PremiumSubmitButton(
                   submitting: _submitting,
-                  label: QuoteSubmitConfig.isConfigured
+                  label: _canSend
                       ? null
                       : 'Save request on this device',
                   onPressed: _submitting
                       ? null
                       : () =>
-                            _submit(localOnly: !QuoteSubmitConfig.isConfigured),
+                            _submit(localOnly: !_canSend),
                 ),
-                if (QuoteSubmitConfig.isConfigured) ...[
+                if (_canSend) ...[
                   const SizedBox(height: 8),
                   TextButton(
                     onPressed: _submitting
