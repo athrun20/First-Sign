@@ -1470,7 +1470,7 @@ class _EmptyState extends StatelessWidget {
             icon: Icons.folder_open_outlined,
             title: 'No reports yet',
             body:
-                'Run a Full Assessment (6 guided photos) or a Quick Scan (1 photo). '
+                'Run a Full Scan (4 to 6 photos) or a Quick Scan (1 photo). '
                 'First Sign saves each screening here so you can reopen it anytime.',
             action: SizedBox(
               width: double.infinity,
@@ -1478,7 +1478,7 @@ class _EmptyState extends StatelessWidget {
                 onPressed: onStart,
                 style: AppLux.primaryButton(minHeight: 50),
                 child: Text(
-                  'Start Full Assessment',
+                  'Start a Full Scan',
                   style: GoogleFonts.inter(
                     fontWeight: FontWeight.w700,
                     fontSize: 15.5,

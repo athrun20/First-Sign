@@ -133,8 +133,8 @@ class _OnboardingSheet extends StatelessWidget {
                     icon: Icons.photo_library_outlined,
                     badge: 'Recommended',
                     badgeTeal: true,
-                    title: 'Full Assessment',
-                    detail: '6 guided photos · about 2–3 minutes',
+                    title: 'Full Scan',
+                    detail: '4 to 6 photos · about 2–3 minutes',
                     body:
                         'Walk around the home with gentle prompts. '
                         'More angles mean a fuller story and stronger confidence.',
@@ -162,7 +162,7 @@ class _OnboardingSheet extends StatelessWidget {
                         _MiniStep(
                           number: '1',
                           title: 'Capture',
-                          body: 'Full Assessment or a single Quick Scan photo.',
+                          body: 'A Full Scan or a one-photo Quick Scan.',
                         ),
                         _MiniStepDivider(),
                         _MiniStep(

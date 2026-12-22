@@ -532,7 +532,8 @@ class _TopBar extends StatelessWidget {
             child: const BrandMark(size: 40, radius: 12),
           ),
           const SizedBox(width: 12),
-          Column(
+          Expanded(
+            child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
@@ -548,6 +549,8 @@ class _TopBar extends StatelessWidget {
               const SizedBox(height: 2),
               Text(
                 'AI property companion',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: GoogleFonts.inter(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w500,
@@ -557,30 +560,31 @@ class _TopBar extends StatelessWidget {
               ),
             ],
           ),
-          const Spacer(),
+          ),
+          const SizedBox(width: 8),
+          // Labeled, so nobody has to hover to learn what each one does.
+          // Contractor tools live under Profile; most homeowners never need
+          // them, so they no longer take a spot here.
           _NavIconButton(
-            tooltip: 'How it works',
+            label: 'Tips',
+            tooltip: 'How First Sign works',
             icon: Icons.lightbulb_outline_rounded,
             onPressed: onTips,
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 2),
           _NavIconButton(
+            label: 'Reports',
             tooltip: 'Your reports',
             icon: Icons.folder_outlined,
             badge: reportCount > 0 ? reportCount : null,
             onPressed: onReports,
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 2),
           _NavIconButton(
-            tooltip: 'Pro tools',
-            icon: Icons.handyman_outlined,
-            badge: newLeadCount > 0 ? newLeadCount : null,
-            onPressed: onContractors,
-          ),
-          const SizedBox(width: 4),
-          _NavIconButton(
-            tooltip: 'Profile',
+            label: 'Profile',
+            tooltip: 'Profile and contractor tools',
             icon: Icons.person_outline_rounded,
+            badge: newLeadCount > 0 ? newLeadCount : null,
             onPressed: onProfile,
           ),
         ],
@@ -591,12 +595,14 @@ class _TopBar extends StatelessWidget {
 
 class _NavIconButton extends StatelessWidget {
   const _NavIconButton({
+    required this.label,
     required this.tooltip,
     required this.icon,
     required this.onPressed,
     this.badge,
   });
 
+  final String label;
   final String tooltip;
   final IconData icon;
   final VoidCallback onPressed;
@@ -611,12 +617,17 @@ class _NavIconButton extends StatelessWidget {
         child: InkWell(
           onTap: onPressed,
           borderRadius: BorderRadius.circular(12),
-          child: Stack(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+          Stack(
             clipBehavior: Clip.none,
             children: [
               Container(
-                width: 40,
-                height: 40,
+                width: 38,
+                height: 38,
                 decoration: BoxDecoration(
                   color: _HomeLux.surface.withValues(alpha: 0.85),
                   borderRadius: BorderRadius.circular(12),
@@ -652,6 +663,18 @@ class _NavIconButton extends StatelessWidget {
                   ),
                 ),
             ],
+          ),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                style: GoogleFonts.inter(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: _HomeLux.charcoalMid,
+                ),
+              ),
+            ],
+          ),
           ),
         ),
       ),
@@ -916,7 +939,7 @@ class _LivingDashboardHero extends StatelessWidget {
                               borderRadius: BorderRadius.circular(16),
                               child: Center(
                                 child: Text(
-                                  'Scan My Home',
+                                  'Start a Full Scan',
                                   style: GoogleFonts.inter(
                                     fontSize: 16.5,
                                     fontWeight: FontWeight.w700,
@@ -933,7 +956,8 @@ class _LivingDashboardHero extends StatelessWidget {
                     const SizedBox(height: 8),
                     Center(
                       child: Text(
-                        'Guided multi-angle exterior scan',
+                        'Four sides of the house, plus roof and close-ups if you like',
+                        textAlign: TextAlign.center,
                         style: GoogleFonts.inter(
                           fontSize: 12,
                           fontWeight: FontWeight.w500,
@@ -942,40 +966,24 @@ class _LivingDashboardHero extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Center(
-                      child: TextButton(
-                        onPressed: onQuickScan,
-                        style: TextButton.styleFrom(
-                          foregroundColor: _HomeLux.body,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      key: const Key('home-quick-scan'),
+                      onPressed: onQuickScan,
+                      icon: const Icon(Icons.bolt_rounded, size: 18),
+                      label: Text(
+                        'Quick Scan · one photo',
+                        style: GoogleFonts.inter(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
                         ),
-                        child: Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text: 'Quick Scan',
-                                style: GoogleFonts.inter(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: _HomeLux.charcoalMid,
-                                ),
-                              ),
-                              TextSpan(
-                                text: '  ·  one photo  ·  first look',
-                                style: GoogleFonts.inter(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w500,
-                                  color: _HomeLux.muted,
-                                ),
-                              ),
-                            ],
-                          ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _HomeLux.charcoalMid,
+                        minimumSize: const Size(double.infinity, 46),
+                        side: const BorderSide(color: _HomeLux.border),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
                         ),
                       ),
                     ),
