@@ -168,6 +168,16 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
   bool get _isFrontRoute => ModalRoute.of(context)?.isCurrent ?? true;
 
   Future<void> _onPhotosDropped(List<XFile> images, int skipped) async {
+    try {
+      await _placeDroppedPhotos(images, skipped);
+    } catch (e) {
+      if (!mounted) return;
+      if (_busy) setState(() => _busy = false);
+      _toast('Couldn’t add the dropped photos: $e. Try Add photos instead.');
+    }
+  }
+
+  Future<void> _placeDroppedPhotos(List<XFile> images, int skipped) async {
     if (!mounted) return;
     if (_dragHover) setState(() => _dragHover = false);
     if (!_isFrontRoute) return;
