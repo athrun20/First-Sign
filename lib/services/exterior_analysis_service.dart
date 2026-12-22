@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 
+import '../models/analysis_stage.dart';
 import '../models/analysis_models.dart';
 import '../models/capture_models.dart';
 import 'ai_photo_review_service.dart';
@@ -1422,7 +1423,12 @@ class ExteriorAnalysisService {
   }
 
   /// Preferred entry: guided capture photos with slot labels.
-  Future<AnalysisReport> analyzeCapture(List<CapturePhoto> photos) async {
+  ///
+  /// [onStage] hears where the scan is, for the waiting screen.
+  Future<AnalysisReport> analyzeCapture(
+    List<CapturePhoto> photos, {
+    AnalysisStageCallback? onStage,
+  }) async {
     if (photos.isEmpty) {
       return const AnalysisReport(
         overallScore: 100,
@@ -1434,12 +1440,17 @@ class ExteriorAnalysisService {
       );
     }
 
+    onStage?.call(AnalysisStage.readingPhotos);
     final imageBytes = <Uint8List>[];
     for (final photo in photos) {
       imageBytes.add(await photo.file.readAsBytes());
     }
 
-    return analyzeImageBytes(imageBytes, capturePhotos: photos);
+    return analyzeImageBytes(
+      imageBytes,
+      capturePhotos: photos,
+      onStage: onStage,
+    );
   }
 
   /// Pixel-pipeline analysis from raw image bytes (calibration + tests).
@@ -1449,6 +1460,7 @@ class ExteriorAnalysisService {
   Future<AnalysisReport> analyzeImageBytes(
     List<Uint8List> imageBytes, {
     List<CapturePhoto> capturePhotos = const [],
+    AnalysisStageCallback? onStage,
   }) async {
     if (imageBytes.isEmpty) {
       return const AnalysisReport(
@@ -1483,13 +1495,18 @@ class ExteriorAnalysisService {
     // false alarms presented as a result.
     if (hasAiPhotoReview) {
       try {
-        return await aiPhotoReview.review(imageBytes, photos);
+        return await aiPhotoReview.review(
+          imageBytes,
+          photos,
+          onStage: onStage,
+        );
       } catch (e) {
         throw AiCheckUnavailableException(
           AiPhotoReviewService.describeFailure(e),
         );
       }
     }
+    onStage?.call(AnalysisStage.onDeviceCheck);
     return _analyzeWithoutAi(imageBytes, photos);
   }
 
