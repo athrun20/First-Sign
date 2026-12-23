@@ -43,6 +43,43 @@ abstract final class AppConfig {
     'FORMSPREE_CONTRACTOR_NOTIFY_ENDPOINT',
   );
 
+  /// Optional First Sign lead server (server/lead-router-worker.js), for
+  /// example `https://first-sign-leads.<you>.workers.dev`.
+  ///
+  /// When set, quote requests go to this server, which emails the best
+  /// matching contractor from the shared list, the owner and the homeowner.
+  /// The Formspree settings are then not used. See docs/LEAD_ROUTER_SETUP.md.
+  static const leadRouterUrlRaw = String.fromEnvironment('LEAD_ROUTER_URL');
+
+  /// The lead server's `/leads` address, or empty when not set.
+  static String get leadRouterEndpoint =>
+      normalizeLeadRouterEndpoint(leadRouterUrlRaw);
+
+  /// True when quote requests go to the lead server.
+  static bool get leadRouterConfigured => leadRouterEndpoint.isNotEmpty;
+
+  /// Accepts the worker's base address or its `/leads` address and returns
+  /// the `/leads` address. Placeholders and non-https addresses give empty,
+  /// except http on this computer (`localhost`, `127.0.0.1`) for testing.
+  static String normalizeLeadRouterEndpoint(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty || t.contains('<') || t.toUpperCase().contains('YOUR')) {
+      return '';
+    }
+    final uri = Uri.tryParse(t);
+    if (uri == null || uri.host.isEmpty) return '';
+    final local = uri.host == 'localhost' || uri.host == '127.0.0.1';
+    if (uri.scheme != 'https' && !(uri.scheme == 'http' && local)) return '';
+    var path = uri.path.replaceAll(RegExp(r'/+$'), '');
+    if (!path.endsWith('/leads')) path = '$path/leads';
+    return Uri(
+      scheme: uri.scheme,
+      host: uri.host,
+      port: uri.hasPort ? uri.port : null,
+      path: path,
+    ).toString();
+  }
+
   /// Normalized contractor endpoint (empty when not set).
   static String get formspreeEndpoint =>
       normalizeFormspreeEndpoint(formspreeEndpointRaw);

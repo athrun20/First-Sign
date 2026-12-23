@@ -35,3 +35,20 @@ jobs:
 
       - name: Build web (release)
         run: flutter build web --release
+
+  server-tests:
+    name: Server tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test Cloudflare workers
+        run: node --test server/*.test.mjs

@@ -1,0 +1,22 @@
+[
+  {
+    "id": "peach-roofing",
+    "name": "Rita Example",
+    "companyName": "Peach Roofing (example)",
+    "trades": ["roofing", "gutters"],
+    "serviceAreas": ["Atlanta", "Decatur", "30301"],
+    "phone": "404-555-0100",
+    "email": "rita@example.com",
+    "isActive": true
+  },
+  {
+    "id": "anywhere-exteriors",
+    "name": "Sam Example",
+    "companyName": "Anywhere Exteriors (example)",
+    "trades": ["general"],
+    "serviceAreas": [],
+    "phone": "",
+    "email": "sam@example.com",
+    "isActive": false
+  }
+]
