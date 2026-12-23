@@ -36,8 +36,13 @@ abstract final class QuoteSubmitConfig {
   static String get contractorNotifyEndpoint =>
       AppConfig.formspreeContractorNotifyEndpoint;
 
-  /// True when a real primary endpoint is configured at compile time.
-  static bool get isConfigured => AppConfig.quoteEmailConfigured;
+  /// True when quote requests can be sent somewhere: the First Sign lead
+  /// server or a real Formspree form, configured at compile time.
+  static bool get isConfigured =>
+      AppConfig.leadRouterConfigured || AppConfig.quoteEmailConfigured;
+
+  /// True when quote requests go to the First Sign lead server.
+  static bool get usesLeadRouter => AppConfig.leadRouterConfigured;
 
   /// True when confirmation uses a form URL different from the team form.
   static bool get hasDedicatedConfirmEndpoint =>
@@ -125,8 +130,10 @@ class QuoteSubmitService {
     String? endpoint,
     String? confirmEndpoint,
     String? contractorNotifyEndpoint,
+    String? leadRouterUrl,
     this._contractorsOverride,
   }) : _endpointOverride = endpoint,
+       _leadRouterOverride = leadRouterUrl,
        _confirmEndpointOverride = confirmEndpoint,
        _contractorNotifyEndpointOverride = contractorNotifyEndpoint,
        _httpClient = client;
@@ -135,6 +142,9 @@ class QuoteSubmitService {
   final String? _endpointOverride;
   final String? _confirmEndpointOverride;
   final String? _contractorNotifyEndpointOverride;
+
+  /// Lead server address for tests; null uses [AppConfig.leadRouterUrlRaw].
+  final String? _leadRouterOverride;
 
   /// When non-null, used instead of [ContractorStore] (tests / injection).
   final List<Contractor>? _contractorsOverride;
@@ -159,7 +169,19 @@ class QuoteSubmitService {
     return QuoteSubmitConfig.contractorNotifyEndpoint;
   }
 
+  /// The lead server's `/leads` address, or empty when not set.
+  String get leadRouterEndpoint {
+    final o = _leadRouterOverride;
+    if (o != null) return AppConfig.normalizeLeadRouterEndpoint(o);
+    return AppConfig.leadRouterEndpoint;
+  }
+
+  /// True when requests go to the First Sign lead server, which picks the
+  /// contractor from the shared list. Formspree is then not used.
+  bool get usesLeadRouter => leadRouterEndpoint.isNotEmpty;
+
   bool get isConfigured {
+    if (usesLeadRouter) return true;
     final override = _endpointOverride?.trim() ?? '';
     if (override.isNotEmpty) {
       return AppConfig.isValidFormspreeEndpoint(override);
@@ -232,6 +254,11 @@ class QuoteSubmitService {
 
     final r = report ?? lead.reportSnapshot;
     final findings = topFindingsSummary(r);
+
+    if (usesLeadRouter) {
+      return _submitToLeadRouter(lead: lead, report: r, findings: findings);
+    }
+
     final primary = _resolvedEndpoint;
     if (primary.isEmpty) {
       throw QuoteSubmitException(
@@ -267,6 +294,78 @@ class QuoteSubmitService {
       contractorsNotified: invitee.notified,
       contractorNotifySkipped: invitee.skipped,
     );
+  }
+
+  /// Sends the request to the First Sign lead server, which matches a
+  /// contractor from the shared list and sends every email itself.
+  ///
+  /// Throws [QuoteSubmitException] when the server doesn't accept it, so the
+  /// quote screen keeps the request and offers "try again". The server
+  /// ignores a repeat of the same lead, so a retry never emails twice.
+  Future<QuoteSubmitResult> _submitToLeadRouter({
+    required QuoteLead lead,
+    required AnalysisReport report,
+    required String findings,
+  }) async {
+    final body = await _postJson(
+      uri: Uri.parse(leadRouterEndpoint),
+      payload: leadRouterPayload(lead: lead, report: report, findings: findings),
+      failureLabel: 'quote request',
+    );
+    var matched = 0;
+    var notified = 0;
+    var confirmed = false;
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map) {
+        matched = (decoded['contractors_matched'] as num?)?.toInt() ?? 0;
+        notified = (decoded['contractors_notified'] as num?)?.toInt() ?? 0;
+        confirmed = decoded['homeowner_confirmed'] == true;
+      }
+    } catch (_) {
+      // A 2xx answer means the server has the request, even if its reply
+      // can't be read.
+    }
+    debugPrint(
+      'QuoteSubmit: lead server took lead ${lead.id} '
+      '(matched=$matched notified=$notified)',
+    );
+    return QuoteSubmitResult.success(
+      homeownerConfirmAttempted: lead.email.contains('@'),
+      homeownerConfirmOk: confirmed,
+      contractorsMatched: matched,
+      contractorsNotified: notified,
+    );
+  }
+
+  /// What the lead server receives. Trades come from the report's top
+  /// findings, using the same rules as on-device matching.
+  static Map<String, dynamic> leadRouterPayload({
+    required QuoteLead lead,
+    required AnalysisReport report,
+    required String findings,
+  }) {
+    final trades = ContractorMatching.tradesFromReport(report).toList()
+      ..sort();
+    return <String, dynamic>{
+      'lead_id': lead.id,
+      'name': lead.name,
+      'phone': lead.phone,
+      'email': lead.email,
+      'property_address': lead.address,
+      'preferred_contact': lead.preferredContact,
+      'homeowner_notes': lead.homeownerNotes,
+      'report_score': report.overallScore,
+      'condition_label': report.conditionLabel,
+      'top_findings': findings,
+      'planning_range': CostCopy.labeled(report.estimatedRepairRange),
+      'planning_range_note': CostCopy.inlineNote,
+      'findings_count': report.issues.length,
+      'photo_count': lead.photoCount,
+      'trades': trades,
+      'app': 'First Sign',
+      '_gotcha': '',
+    };
   }
 
   /// Best-effort homeowner confirmation. Never throws.
@@ -696,7 +795,8 @@ ${CostCopy.footnote}
         .trim();
   }
 
-  Future<void> _postJson({
+  /// POSTs [payload] and returns the response body on a 2xx answer.
+  Future<String> _postJson({
     required Uri uri,
     required Map<String, dynamic> payload,
     required String failureLabel,
@@ -714,7 +814,7 @@ ${CostCopy.footnote}
           .timeout(const Duration(seconds: 25));
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        return;
+        return response.body;
       }
 
       final detail = _parseError(response.body);

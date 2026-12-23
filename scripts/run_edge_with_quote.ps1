@@ -30,7 +30,8 @@ if (-not (Test-Path $envFile)) {
 }
 
 $raw = Get-Content $envFile -Raw
-if ($raw -match "YOUR_FORM_ID" -or $raw -match "xxxxxxxx") {
+$hasLeadRouter = $raw -match '"LEAD_ROUTER_URL"\s*:\s*"https://[^"<]+"'
+if (-not $hasLeadRouter -and ($raw -match "YOUR_FORM_ID" -or $raw -match "xxxxxxxx")) {
   Write-Host ""
   Write-Host "formspree.env.json still has a placeholder form id." -ForegroundColor Yellow
   Write-Host "Paste your real endpoint from formspree.io, then re-run." -ForegroundColor Yellow
@@ -49,7 +50,11 @@ if ($raw -match '"GOOGLE_VISION_API_KEY"\s*:\s*"([^"]*)"') {
 }
 
 Write-Host "Starting First Sign on Edge with formspree.env.json ..." -ForegroundColor Green
-Write-Host "  Formspree quote email: on" -ForegroundColor DarkGray
+if ($hasLeadRouter) {
+  Write-Host "  Quote requests:        lead server (LEAD_ROUTER_URL)" -ForegroundColor DarkGray
+} else {
+  Write-Host "  Formspree quote email: on" -ForegroundColor DarkGray
+}
 if ($hasVision) {
   Write-Host "  Google Cloud Vision:   on (web may CORS-fallback to local)" -ForegroundColor DarkGray
 } else {

@@ -138,6 +138,22 @@ This is an AI exterior screening tool — not a licensed home inspection, apprai
       'follow-up. Your photos and full report are not sent with the quote '
       'request.';
 
+  /// [quoteFootnote] when requests go to the First Sign lead server.
+  static const quoteFootnoteLeadRouter =
+      'Submitting sends your name, phone, email, address, score, top findings '
+      'and planning range to one local contractor we pick for your area, and '
+      'to our team, and sends you a short confirmation at the email you '
+      'enter. A copy is also saved on this device. Your photos and full '
+      'report are not sent with the quote request.';
+
+  /// [quoteSentBody] when requests go to the First Sign lead server.
+  static const quoteSentBodyLeadRouter =
+      'Your quote request went to a local contractor who covers your area, '
+      'with a report summary (score, findings, planning range). They can '
+      'follow up using the details you shared, and a short confirmation may '
+      'arrive at the email you entered. Your photos were not sent with the '
+      'request.';
+
   /// Confirmation after successful remote send.
   static const quoteSentBody =
       'Your quote request was emailed to our team with a report summary '

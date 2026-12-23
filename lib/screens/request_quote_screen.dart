@@ -175,11 +175,13 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
   Future<void> _goToConfirmation(
     QuoteLead lead, {
     required bool deliveredRemotely,
+    bool sentToContractor = false,
   }) async {
     if (!mounted) return;
     final screen = QuoteConfirmationScreen(
       lead: lead,
       deliveredRemotely: deliveredRemotely,
+      sentToContractor: sentToContractor,
     );
     await Navigator.of(context).pushReplacement(
       MaterialPageRoute<void>(builder: (_) => screen),
@@ -216,11 +218,17 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
         return;
       }
 
-      // Send via Formspree (or configured endpoint).
+      // Send via the lead server or Formspree, whichever is configured.
       try {
-        await _quoteSubmit.submit(lead: lead, report: report);
+        final result = await _quoteSubmit.submit(lead: lead, report: report);
         await _persistLeadLocally(lead);
-        await _goToConfirmation(lead, deliveredRemotely: true);
+        await _goToConfirmation(
+          lead,
+          deliveredRemotely: true,
+          // Only the lead server emails contractors directly.
+          sentToContractor:
+              _quoteSubmit.usesLeadRouter && result.contractorsNotified > 0,
+        );
       } on QuoteSubmitException catch (e) {
         // The send failed, so no one has the request yet. Keep a copy on this
         // device and stay on this screen, so the error banner can offer
@@ -370,8 +378,12 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
                         ),
                       ),
                       child: Text(
-                        'Email is on. Your request will notify the First Sign team '
-                        '(${QuoteSubmitConfig.destinationEmail}) and save a local lead.',
+                        _quoteSubmit.usesLeadRouter
+                            ? 'We’ll send your request to a local contractor '
+                                  'who covers your area and the work your '
+                                  'report found. A copy stays on this device.'
+                            : 'Email is on. Your request will notify the First Sign team '
+                                  '(${QuoteSubmitConfig.destinationEmail}) and save a local lead.',
                         style: GoogleFonts.inter(
                           fontSize: 13,
                           height: 1.45,
@@ -508,7 +520,9 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
                   ),
                   const SizedBox(height: 18),
                   Text(
-                    PrivacyCopy.quoteFootnote,
+                    _quoteSubmit.usesLeadRouter
+                        ? PrivacyCopy.quoteFootnoteLeadRouter
+                        : PrivacyCopy.quoteFootnote,
                     style: GoogleFonts.inter(
                       fontSize: 13,
                       height: 1.5,

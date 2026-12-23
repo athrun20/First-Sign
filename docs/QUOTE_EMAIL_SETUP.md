@@ -1,5 +1,7 @@
 # First Sign quote email (Formspree) setup
 
+> **Sending leads straight to contractors:** set up the First Sign lead server instead, see [LEAD_ROUTER_SETUP.md](LEAD_ROUTER_SETUP.md). It keeps one shared contractor list and emails the matching contractor directly. When `LEAD_ROUTER_URL` is set, the Formspree settings below are not used.
+
 When configured, **Request a quote** emails a screening summary to your team and can send a best-effort homeowner confirmation.
 
 ## 1. Create the contractor form (required)

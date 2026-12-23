@@ -15,6 +15,7 @@ class QuoteConfirmationScreen extends StatelessWidget {
     super.key,
     required this.lead,
     this.deliveredRemotely = true,
+    this.sentToContractor = false,
   });
 
   final QuoteLead lead;
@@ -22,6 +23,9 @@ class QuoteConfirmationScreen extends StatelessWidget {
   /// True when Formspree (or configured endpoint) accepted the request.
   /// False when the request was saved locally only (offline / config / error).
   final bool deliveredRemotely;
+
+  /// True when the First Sign lead server emailed a matching contractor.
+  final bool sentToContractor;
 
   @override
   Widget build(BuildContext context) {
@@ -99,9 +103,11 @@ class QuoteConfirmationScreen extends StatelessWidget {
                             ),
                             const SizedBox(height: 14),
                             Text(
-                              deliveredRemotely
-                                  ? 'Thanks, $greet. ${PrivacyCopy.quoteSentBody}'
-                                  : 'Thanks, $greet. ${PrivacyCopy.quoteSavedLocalBody}',
+                              !deliveredRemotely
+                                  ? 'Thanks, $greet. ${PrivacyCopy.quoteSavedLocalBody}'
+                                  : sentToContractor
+                                  ? 'Thanks, $greet. ${PrivacyCopy.quoteSentBodyLeadRouter}'
+                                  : 'Thanks, $greet. ${PrivacyCopy.quoteSentBody}',
                               textAlign: TextAlign.center,
                               style: GoogleFonts.inter(
                                 fontSize: 15,
