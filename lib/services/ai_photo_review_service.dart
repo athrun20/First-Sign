@@ -340,10 +340,106 @@ class AiPhotoReviewService {
       );
     }
 
-    return parseResponse(
-      utf8.decode(response.bodyBytes),
-      photos: photos,
-      photoCount: count,
+    final firstBody = utf8.decode(response.bodyBytes);
+    final first = parseResponse(firstBody, photos: photos, photoCount: count);
+    if (!gemini || !wantsSecondLook(first, count)) return first;
+
+    // A big problem such as fire can draw Gemini's attention away from
+    // smaller, separate damage (a broken window on another photo). Ask it
+    // to look at every photo again with its first answer in front of it.
+    // If the second look fails for any reason, keep the first answer.
+    try {
+      final again = buildSecondLookBody(body, firstBody);
+      if (again == null) return first;
+      final second = await send(again);
+      if (second.statusCode != 200) return first;
+      final secondReport = parseResponse(
+        utf8.decode(second.bodyBytes),
+        photos: photos,
+        photoCount: count,
+      );
+      return mergeReviews(first, secondReport, count);
+    } catch (_) {
+      return first;
+    }
+  }
+
+  /// Ask for a second look only on multi-photo scans that found something
+  /// serious, which is when smaller damage was missed in testing. A clean
+  /// home or a single photo gets one request, as before.
+  static bool wantsSecondLook(AnalysisReport first, int photoCount) =>
+      photoCount >= 2 && first.issues.any((i) => i.severity == 'High');
+
+  static const secondLookInstruction =
+      'Look at the photos again, one at a time, before you finish. A large '
+      'problem such as fire can draw attention away from smaller, separate '
+      'damage in other photos or in another part of the same photo. In each '
+      'photo, check the roof covering, the walls and siding, every window and '
+      'door (broken, cracked or missing glass, an empty or boarded frame), the '
+      'gutters and trim, and the foundation. Then give your complete answer '
+      'again: every earlier finding that still holds, plus any separate '
+      'damage you missed, each as its own finding. Do not add anything you '
+      'cannot actually see.';
+
+  /// The first request with Gemini's first answer and a request to look
+  /// again added after it, or null when the answer can't be read back.
+  static Map<String, Object?>? buildSecondLookBody(
+    Map<String, Object?> firstRequest,
+    String firstResponseBody,
+  ) {
+    final Object? content;
+    try {
+      final message = jsonDecode(firstResponseBody) as Map<String, dynamic>;
+      content = ((message['candidates'] as List?)?.first as Map?)?['content'];
+    } catch (_) {
+      return null;
+    }
+    if (content is! Map || content['parts'] is! List) return null;
+    final contents = firstRequest['contents'];
+    if (contents is! List) return null;
+    return {
+      ...firstRequest,
+      'contents': [
+        ...contents,
+        // Sent back as Gemini returned it, so its thought signatures stay.
+        {...content, 'role': 'model'},
+        {
+          'role': 'user',
+          'parts': [
+            {'text': secondLookInstruction},
+          ],
+        },
+      ],
+    };
+  }
+
+  /// Every finding from either look, one per title per photo, keeping the
+  /// more serious or more certain of two matches. The second look's photo
+  /// notes win when it wrote any.
+  static AnalysisReport mergeReviews(
+    AnalysisReport first,
+    AnalysisReport second,
+    int photoCount,
+  ) {
+    final byTitleAndPhoto = <String, AnalysisIssue>{};
+    for (final issue in [...first.issues, ...second.issues]) {
+      final key = '${issue.title}|${issue.photoIndex}';
+      final existing = byTitleAndPhoto[key];
+      if (existing == null ||
+          _rank(issue.severity) > _rank(existing.severity) ||
+          (_rank(issue.severity) == _rank(existing.severity) &&
+              issue.confidence > existing.confidence)) {
+        byTitleAndPhoto[key] = issue;
+      }
+    }
+    return buildReport(
+      byTitleAndPhoto.values.toList(),
+      photoCount,
+      first.analysisSource,
+    ).copyWith(
+      photoNotes: second.photoNotes.isNotEmpty
+          ? second.photoNotes
+          : first.photoNotes,
     );
   }
 
@@ -466,7 +562,7 @@ Roofs can be asphalt shingle, metal, tile, slate, wood or flat membrane. Use the
 
 Fire damage is its own finding. When you see charring, soot, melted or burned siding, or a roof or wall burned through or open to the sky, report Fire / Smoke Damage as High and say plainly in what_i_see that it is fire damage. A roof that is gone or open to the sky is High even when no shingles are visible.
 
-Before listing findings, write photo_notes: one short line for each photo, in order, saying what damage you see in that photo or "no damage seen". Then make sure every damage you noted has a finding.
+Before listing findings, write photo_notes: one short line for each photo, in order, saying what damage you see in that photo or "no damage seen". For each photo, check the roof covering, the walls and siding, every window and door (broken, cracked or missing glass, an empty or boarded frame), the gutters and trim, and the foundation, even when another photo shows a bigger problem. Then make sure every damage you noted has a finding.
 
 Report each separately damaged spot as its own finding, even when one cause such as a fire explains several. For example, burned siding on the front and a broken window on another wall are two findings, each with its own photo_number.
 
