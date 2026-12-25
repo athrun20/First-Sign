@@ -15,8 +15,9 @@ import 'package:pillar_ai/services/ai_photo_review_service.dart';
 import 'package:pillar_ai/services/contractor_matching.dart';
 import 'package:pillar_ai/services/quote_submit_service.dart';
 import 'package:pillar_ai/services/report_pdf_service.dart';
-import 'package:pillar_ai/services/local_blob_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'test_blob_store.dart';
 
 final _service = AiPhotoReviewService(
   geminiApiKey: 'test-key',
@@ -454,7 +455,7 @@ void main() {
   });
 
   group('confirmations', () {
-    setUpAll(LocalBlobStore.instance.init);
+    setUpAll(initTestBlobStore);
 
     test('nothing is sent without both, by either route', () async {
       for (final (owner, call) in [(false, false), (true, false), (false, true)]) {
