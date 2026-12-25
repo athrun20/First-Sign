@@ -15,6 +15,7 @@ import 'package:pillar_ai/services/ai_photo_review_service.dart';
 import 'package:pillar_ai/services/contractor_matching.dart';
 import 'package:pillar_ai/services/quote_submit_service.dart';
 import 'package:pillar_ai/services/report_pdf_service.dart';
+import 'package:pillar_ai/services/local_blob_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final _service = AiPhotoReviewService(
@@ -377,6 +378,8 @@ void main() {
               claimOpen: 'Yes',
               adjusterAssigned: 'No',
               occupied: 'No',
+              ownerConfirmed: true,
+              callConfirmed: true,
             )
           : null,
     );
@@ -446,5 +449,180 @@ void main() {
     }
     await pump(tester, RequestQuoteScreen(report: scan([window])));
     expect(find.text('Request a quote'), findsOneWidget);
+    expect(find.byKey(const Key('fire-owner')), findsNothing);
+    expect(find.byKey(const Key('fire-call')), findsNothing);
+  });
+
+  group('confirmations', () {
+    setUpAll(LocalBlobStore.instance.init);
+
+    test('nothing is sent without both, by either route', () async {
+      for (final (owner, call) in [(false, false), (true, false), (false, true)]) {
+        for (final router in ['', 'https://leads.example.com']) {
+          var calls = 0;
+          final service = QuoteSubmitService(
+            endpoint: 'https://formspree.io/f/abcdwxyz',
+            leadRouterUrl: router,
+            client: MockClient((_) async {
+              calls++;
+              return http.Response('{"ok":true}', 200);
+            }),
+          );
+          await expectLater(
+            service.submit(
+              lead: QuoteLead.fromReport(
+                name: 'Test',
+                phone: '5551234567',
+                email: 'test@example.com',
+                address: '1 Test St, Totowa, NJ',
+                preferredContact: 'Anytime',
+                homeownerNotes: '',
+                report: totowa(),
+                fireAnswers: FireLeadAnswers(
+                  fireDate: '2026-12-20',
+                  claimOpen: 'Yes',
+                  adjusterAssigned: 'No',
+                  occupied: 'No',
+                  ownerConfirmed: owner,
+                  callConfirmed: call,
+                ),
+              ),
+              contractors: const [],
+            ),
+            throwsA(isA<QuoteSubmitException>()),
+          );
+          expect(calls, 0);
+        }
+      }
+    });
+
+    // On a phone-height screen, so most of the form is scrolled away when
+    // Send is tapped.
+    testWidgets('the form holds the lead until everything is filled in', (
+      tester,
+    ) async {
+      final sent = <Map<String, dynamic>>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RequestQuoteScreen(
+            report: totowa(),
+            submitService: QuoteSubmitService(
+              leadRouterUrl: 'https://leads.example.com',
+              client: MockClient((req) async {
+                sent.add(jsonDecode(req.body) as Map<String, dynamic>);
+                return http.Response('{"ok":true}', 200);
+              }),
+            ),
+          ),
+        ),
+      );
+      tester.view.physicalSize = const Size(800, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pump(const Duration(seconds: 1));
+
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f);
+        await tester.pump();
+        await tester.tap(f);
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      Future<void> send() => tap(find.text('Send quote request'));
+
+      final fields = find.byWidgetPredicate(
+        (w) => w is TextFormField && w.key == null,
+      );
+      for (final (i, text) in [
+        'Test Owner',
+        '5551234567',
+        'test@example.com',
+        '1 Test St, Totowa, NJ',
+      ].indexed) {
+        await tester.ensureVisible(fields.at(i));
+        await tester.enterText(fields.at(i), text);
+      }
+      // Let the form finish scrolling to the typed field before tapping.
+      await tester.pump(const Duration(seconds: 1));
+      for (final k in ['fire-owner', 'fire-call']) {
+        await tap(find.byKey(Key(k)));
+        expect(
+          tester.widget<CheckboxListTile>(find.byKey(Key(k))).value,
+          isTrue,
+        );
+      }
+      // Confirmed, but the fire questions are still blank and off screen.
+      await send();
+      expect(sent, isEmpty);
+      expect(find.text('Choose the date of the fire'), findsOneWidget);
+
+      await tap(find.byKey(const Key('fire-date')));
+      await tap(find.text('OK'));
+      for (final k in ['claim', 'adjuster', 'occupied']) {
+        await tap(find.byKey(Key('fire-$k')));
+        await tap(find.text('No').last);
+      }
+      // One box unticked again: still held.
+      await tap(find.byKey(const Key('fire-call')));
+      await send();
+      expect(sent, isEmpty);
+      expect(find.text('Tick this box to send your request'), findsOneWidget);
+
+      await tap(find.byKey(const Key('fire-call')));
+      await send();
+      expect(sent, hasLength(1));
+      expect(sent.single['owner_confirmed'], true);
+      expect(sent.single['call_confirmed'], true);
+    });
+  });
+
+  group('when the AI review did not run', () {
+    AnalysisReport from(String source) => AnalysisReport(
+      overallScore: 90,
+      conditionLabel: 'Good',
+      issues: const [],
+      estimatedRepairRange: 'TBD',
+      analysisSource: source,
+      photoCount: 1,
+    );
+
+    testWidgets('the report says fire was not checked, above the score', (
+      tester,
+    ) async {
+      final notice = find.byKey(const Key('fire-not-checked'));
+      for (final source in [
+        'Local multi-feature analysis',
+        'Local multi-feature · Vision unavailable (offline fallback)',
+        'Google Cloud Vision + local features',
+      ]) {
+        await pumpReport(tester, from(source));
+        expect(notice, findsOneWidget);
+        expect(
+          tester.getTopLeft(notice).dy,
+          lessThan(tester.getTopLeft(find.byKey(const Key('report-verdict'))).dy),
+        );
+        await tester.pumpWidget(const SizedBox());
+      }
+      expect(FireRules.notCheckedBody, contains('Scan again'));
+      for (final r in [
+        scan([window]),
+        totowa(),
+        lowConfidence(),
+        from('Demo mode · sample home (AI exterior screening)'),
+      ]) {
+        await pumpReport(tester, r);
+        expect(notice, findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    test('its PDF builds', () async {
+      final bytes = await ReportPdfService().buildPdfBytes(
+        from('Local multi-feature analysis'),
+      );
+      expect(bytes, isNotEmpty);
+    });
   });
 }

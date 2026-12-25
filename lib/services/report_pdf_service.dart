@@ -244,6 +244,10 @@ class ReportPdfService {
               _fireBanner(),
               pw.SizedBox(height: 16),
             ],
+            if (report.fireNotChecked) ...[
+              _fireNotCheckedNotice(),
+              pw.SizedBox(height: 16),
+            ],
             _scoreHero(report: report, scoreColor: scoreColor),
             pw.SizedBox(height: 16),
             _metaStatsRow(report: report, findings: ordered.length),
@@ -1337,6 +1341,35 @@ class ReportPdfService {
           style: pw.TextStyle(fontSize: 9.5, height: 1.55, color: _PdfLux.body),
         ),
       ],
+    );
+  }
+
+  pw.Widget _fireNotCheckedNotice() {
+    pw.TextStyle style(double size, {bool bold = false}) => pw.TextStyle(
+      fontSize: size,
+      height: 1.4,
+      color: PdfColor.fromHex('#7C2D12'),
+      fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+    );
+    return pw.Container(
+      width: double.infinity,
+      padding: const pw.EdgeInsets.all(14),
+      decoration: pw.BoxDecoration(
+        color: PdfColor.fromHex('#FFF7ED'),
+        borderRadius: pw.BorderRadius.circular(12),
+        border: pw.Border.all(color: PdfColor.fromHex('#EA580C'), width: 0.75),
+      ),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(
+            pdfSafe(FireRules.notCheckedTitle),
+            style: style(12, bold: true),
+          ),
+          pw.SizedBox(height: 4),
+          pw.Text(pdfSafe(FireRules.notCheckedBody), style: style(10)),
+        ],
+      ),
     );
   }
 

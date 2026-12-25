@@ -418,6 +418,8 @@ const fireBody = {
   insurance_claim_open: "Yes",
   adjuster_assigned: "No",
   occupied: "No",
+  owner_confirmed: true,
+  call_confirmed: true,
 };
 
 test("a fire lead goes to one restoration contractor, even if two may share", async () => {
@@ -436,6 +438,7 @@ test("a fire lead goes to one restoration contractor, even if two may share", as
     assert.equal(mail.sent[0].to[0], "a-pilot@restore.test");
     assert.match(mail.sent[0].subject, /FIRE lead/);
     assert.match(mail.sent[0].text, /Insurance claim open: Yes/);
+    assert.match(mail.sent[0].text, /Agreed to a contractor call: Yes/);
     assert.doesNotMatch(mail.sent[0].text, /Price:/);
     const owner = mail.sent[1].text;
     assert.match(owner, /Price: \$175/);
@@ -444,6 +447,25 @@ test("a fire lead goes to one restoration contractor, even if two may share", as
     const [, saved] = [...e.LEADS.store.entries()].find(([k]) => k.startsWith("lead:"));
     assert.equal(JSON.parse(saved).lead_type, "fire");
     assert.equal(JSON.parse(saved).price_usd, 175);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("a fire lead is refused until both confirmations are given", async () => {
+  const mail = captureEmails();
+  try {
+    for (const missing of [
+      { owner_confirmed: false },
+      { call_confirmed: undefined },
+      { owner_confirmed: "false" },
+    ]) {
+      const e = env();
+      const res = await worker.fetch(post({ ...fireBody, ...missing }), e);
+      assert.equal(res.status, 400);
+      assert.equal([...e.LEADS.store.keys()].some((k) => k.startsWith("lead:")), false);
+    }
+    assert.equal(mail.sent.length, 0);
   } finally {
     mail.restore();
   }

@@ -267,6 +267,8 @@ function parseLead(body) {
       adjusterAssigned: str("adjuster_assigned", 20),
       occupied: str("occupied", 20),
     };
+    lead.fire.confirmed =
+      body.owner_confirmed === true && body.call_confirmed === true;
     // Fire goes to restoration contractors, whatever else the report found.
     lead.trades = ["restoration"];
   }
@@ -281,6 +283,13 @@ function parseLead(body) {
   }
   if (lead.phone === "" && lead.email === "") {
     return { ok: false, message: "Please add a phone number or email." };
+  }
+  if (lead.fire && !lead.fire.confirmed) {
+    return {
+      ok: false,
+      message:
+        "Please confirm that you own the house and agree to a contractor call.",
+    };
   }
   return { ok: true, lead };
 }
@@ -645,6 +654,9 @@ function fireLines(lead) {
     `Insurance claim open: ${f.claimOpen || "(not given)"}`,
     `Adjuster assigned: ${f.adjusterAssigned || "(not given)"}`,
     `Anyone living there now: ${f.occupied || "(not given)"}`,
+    // parseLead refuses a fire lead without both.
+    "Confirmed they own the house: Yes",
+    "Agreed to a contractor call: Yes",
     "",
   ];
 }

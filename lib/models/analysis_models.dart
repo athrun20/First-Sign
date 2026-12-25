@@ -1881,6 +1881,15 @@ class AnalysisReport {
 
   bool get isFireMode => fireLevel != FireLevel.none;
 
+  /// The AI photo review didn't make this report, so nothing looked for
+  /// fire. The report has to say so instead of looking like an all-clear.
+  /// The demo's sample house is left out.
+  bool get fireNotChecked =>
+      photoCount > 0 &&
+      !usedAiReview &&
+      !isFireMode &&
+      !analysisSource.toLowerCase().contains('demo');
+
   /// "Unsafe: major fire damage to the roof and upper floor."
   String get _fireConditionLabel {
     final level = fireLevel;

@@ -148,7 +148,11 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 800));
 
-      await tester.tap(find.widgetWithText(InkWell, 'Gutters'));
+      final zone = find.widgetWithText(InkWell, 'Gutters');
+      // The fire-not-checked notice pushes the house down.
+      await tester.ensureVisible(zone);
+      await tester.pump();
+      await tester.tap(zone);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
 
@@ -176,7 +180,11 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 800));
 
-      await tester.tap(find.widgetWithText(InkWell, 'Roof'));
+      final zone = find.widgetWithText(InkWell, 'Roof');
+      // The fire-not-checked notice pushes the house down.
+      await tester.ensureVisible(zone);
+      await tester.pump();
+      await tester.tap(zone);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
 

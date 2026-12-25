@@ -28,6 +28,8 @@ class FireLeadAnswers {
     required this.claimOpen,
     required this.adjusterAssigned,
     required this.occupied,
+    this.ownerConfirmed = false,
+    this.callConfirmed = false,
   });
 
   static const choices = ['Yes', 'No', 'Not sure'];
@@ -38,12 +40,23 @@ class FireLeadAnswers {
   final String adjusterAssigned;
   final String occupied;
 
+  /// The homeowner ticked that they own the house.
+  final bool ownerConfirmed;
+
+  /// The homeowner ticked that a contractor may call them.
+  final bool callConfirmed;
+
+  /// A fire lead is only sent when both are confirmed.
+  bool get canSend => ownerConfirmed && callConfirmed;
+
   /// Plain lines for emails and the lead screen.
   List<String> get lines => [
     'Date of the fire: $fireDate',
     'Insurance claim open: $claimOpen',
     'Adjuster assigned: $adjusterAssigned',
     'Anyone living there now: $occupied',
+    'Confirmed they own the house: ${ownerConfirmed ? 'Yes' : 'No'}',
+    'Agreed to a contractor call: ${callConfirmed ? 'Yes' : 'No'}',
   ];
 
   Map<String, dynamic> toJson() => {
@@ -51,6 +64,8 @@ class FireLeadAnswers {
     'insurance_claim_open': claimOpen,
     'adjuster_assigned': adjusterAssigned,
     'occupied': occupied,
+    'owner_confirmed': ownerConfirmed,
+    'call_confirmed': callConfirmed,
   };
 
   static FireLeadAnswers? fromJson(Object? json) => json is! Map
@@ -60,6 +75,8 @@ class FireLeadAnswers {
           claimOpen: json['insurance_claim_open'] as String? ?? '',
           adjusterAssigned: json['adjuster_assigned'] as String? ?? '',
           occupied: json['occupied'] as String? ?? '',
+          ownerConfirmed: json['owner_confirmed'] == true,
+          callConfirmed: json['call_confirmed'] == true,
         );
 }
 
