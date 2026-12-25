@@ -76,6 +76,8 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
   String? _claimOpen;
   String? _adjusterAssigned;
   String? _occupied;
+  bool _ownerConfirmed = false;
+  bool _callConfirmed = false;
 
   FireLeadAnswers? get _fireAnswers => report.isFireMode
       ? FireLeadAnswers(
@@ -83,6 +85,8 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
           claimOpen: _claimOpen ?? '',
           adjusterAssigned: _adjusterAssigned ?? '',
           occupied: _occupied ?? '',
+          ownerConfirmed: _ownerConfirmed,
+          callConfirmed: _callConfirmed,
         )
       : null;
 
@@ -224,8 +228,19 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
 
   Future<void> _submit({bool localOnly = false}) async {
     if (_submitting) return;
-    final valid = _formKey.currentState?.validate() ?? false;
-    if (!valid) return;
+    final invalid = _formKey.currentState?.validateGranularly();
+    if (invalid == null) return;
+    if (invalid.isNotEmpty) {
+      // The form is longer than the screen, so show what's missing.
+      unawaited(
+        Scrollable.ensureVisible(
+          invalid.first.context,
+          alignment: 0.2,
+          duration: const Duration(milliseconds: 300),
+        ),
+      );
+      return;
+    }
 
     // Unconfigured builds always save locally — never throw "not configured".
     final forceLocal = localOnly || !_canSend;
@@ -339,14 +354,18 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
           Expanded(
             child: Form(
               key: _formKey,
-              child: ListView(
+              // Not a ListView: it drops fields that are scrolled away, and
+              // the form would then send without checking them.
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(
                   AppLux.pagePaddingH,
                   10,
                   AppLux.pagePaddingH,
                   40,
                 ),
-                children: [
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                   Text(
                     PrivacyCopy.quoteIntro,
                     style: GoogleFonts.inter(
@@ -561,6 +580,10 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
                     maxLines: 3,
                     validator: (_) => null,
                   ),
+                  if (report.isFireMode) ...[
+                    const SizedBox(height: 28),
+                    ..._fireConfirmations(),
+                  ],
                   const SizedBox(height: 18),
                   Text(
                     [
@@ -577,6 +600,7 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
                     ),
                   ),
                 ],
+              ),
               ),
             ),
           ),
@@ -732,6 +756,61 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
         'fire-occupied',
         _occupied,
         (v) => setState(() => _occupied = v),
+      ),
+    ];
+  }
+
+  /// Both are required: a fire lead only counts from the owner, who has
+  /// agreed to be called.
+  List<Widget> _fireConfirmations() {
+    Widget confirm(
+      String keyName,
+      String label,
+      bool value,
+      ValueChanged<bool> onChanged,
+    ) => FormField<bool>(
+      initialValue: value,
+      validator: (v) => v == true ? null : 'Tick this box to send your request',
+      builder: (field) => CheckboxListTile(
+        key: Key(keyName),
+        contentPadding: EdgeInsets.zero,
+        controlAffinity: ListTileControlAffinity.leading,
+        activeColor: AppLux.teal,
+        value: field.value ?? false,
+        isError: field.hasError,
+        title: Text(label, style: _questionStyle),
+        subtitle: field.hasError
+            ? Text(
+                field.errorText!,
+                style: GoogleFonts.inter(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: const Color(0xFFB91C1C),
+                ),
+              )
+            : null,
+        onChanged: (v) {
+          field.didChange(v ?? false);
+          if (field.hasError) field.validate();
+          onChanged(v ?? false);
+        },
+      ),
+    );
+
+    return [
+      AppLux.sectionHeader('Please confirm'),
+      const SizedBox(height: 6),
+      confirm(
+        'fire-owner',
+        FireRules.confirmOwner,
+        _ownerConfirmed,
+        (v) => setState(() => _ownerConfirmed = v),
+      ),
+      confirm(
+        'fire-call',
+        FireRules.confirmCall,
+        _callConfirmed,
+        (v) => setState(() => _callConfirmed = v),
       ),
     ];
   }

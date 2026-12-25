@@ -148,7 +148,8 @@ This is an AI exterior screening tool — not a licensed home inspection, apprai
 
   /// Added to the footnote on a fire quote request.
   static const quoteFootnoteFire =
-      'Your answers about the fire are sent with it.';
+      'Your answers about the fire and your two confirmations are sent with '
+      'it.';
 
   /// [quoteSentBody] when requests go to the First Sign lead server.
   static const quoteSentBodyLeadRouter =

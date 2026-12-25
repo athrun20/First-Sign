@@ -48,6 +48,23 @@ abstract final class FireRules {
       'Your insurance company may send its own adjuster. Talk to them before '
       'you sign a repair contract.';
 
+  static const confirmOwner = 'I own this house.';
+  static const confirmCall =
+      'I agree to a call from a fire restoration contractor about this '
+      'request.';
+  static const confirmNeeded =
+      'We can only send a fire request once you confirm that you own the '
+      'house and agree to a contractor call.';
+
+  /// Shown when the AI photo review, the only check that looks for fire,
+  /// did not make the report.
+  static const notCheckedTitle = 'This scan did not check for fire damage';
+  static const notCheckedBody =
+      'Only the AI photo review looks for fire, and it wasn’t available for '
+      'this scan. Scan again when the AI photo review is available. If there '
+      'has been a fire, stay out of the house until a fire official, building '
+      'inspector or structural engineer says it is safe.';
+
   static final _fireWord = RegExp(
     r'\b(?:fire(?!\s*(?:place|pit|hydrant|escape|alarm|wood))|flames?|'
     r'burn(?:ed|t|s|ing)?|char(?:red|ring)|soot\w*|smoke(?!\s*detector)|'

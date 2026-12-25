@@ -13,9 +13,10 @@ import 'package:pillar_ai/models/analysis_models.dart';
 import 'package:pillar_ai/models/lead_models.dart';
 import 'package:pillar_ai/screens/quote_confirmation_screen.dart';
 import 'package:pillar_ai/screens/request_quote_screen.dart';
-import 'package:pillar_ai/services/local_blob_store.dart';
 import 'package:pillar_ai/services/quote_submit_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'test_blob_store.dart';
 
 const _report = AnalysisReport(
   overallScore: 62,
@@ -191,7 +192,7 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
 
     setUpAll(() async {
-      await LocalBlobStore.instance.init();
+      await initTestBlobStore();
     });
 
     setUp(() {

@@ -931,6 +931,10 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                   const FireSafetyBanner(key: Key('fire-safety-banner')),
                   const SizedBox(height: 16),
                 ],
+                if (report.fireNotChecked) ...[
+                  const FireNotCheckedNotice(key: Key('fire-not-checked')),
+                  const SizedBox(height: 16),
+                ],
                 // House → Health
                 _reveal(
                   _scoreFade,

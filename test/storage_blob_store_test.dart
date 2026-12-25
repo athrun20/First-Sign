@@ -4,11 +4,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pillar_ai/services/local_blob_store.dart';
 import 'package:pillar_ai/services/storage_exception.dart';
 
+import 'test_blob_store.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
-    await LocalBlobStore.instance.init();
+    await initTestBlobStore();
   });
 
   tearDown(() async {

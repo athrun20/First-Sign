@@ -8,6 +8,7 @@ import '../legal/cost_copy.dart';
 import '../legal/privacy_copy.dart';
 import '../models/analysis_models.dart';
 import '../models/contractor_models.dart';
+import '../models/fire_rules.dart';
 import '../models/lead_models.dart';
 import 'contractor_matching.dart';
 import 'contractor_store.dart';
@@ -253,6 +254,9 @@ class QuoteSubmitService {
     }
 
     final r = report ?? lead.reportSnapshot;
+    if (r.isFireMode && !(lead.fireAnswers?.canSend ?? false)) {
+      throw QuoteSubmitException(FireRules.confirmNeeded);
+    }
     final findings = topFindingsSummary(r);
 
     if (usesLeadRouter) {
