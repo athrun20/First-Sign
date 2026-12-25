@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import '../legal/cost_copy.dart';
 import '../models/analysis_models.dart';
 import '../models/capture_models.dart';
+import '../models/fire_rules.dart';
 import '../models/saved_report.dart';
 import '../models/score_comparison.dart';
 import '../services/evidence_timeline.dart';
@@ -21,6 +22,7 @@ import '../services/report_store.dart';
 import '../services/storage_exception.dart';
 import '../widgets/closer_photo_tip.dart';
 import '../widgets/digital_twin_house.dart';
+import '../widgets/fire_safety_banner.dart';
 import '../widgets/photo_thumb.dart';
 import '../widgets/score_compare.dart';
 import '../widgets/surface_evidence_sheet.dart';
@@ -91,14 +93,15 @@ bool reportHasActionableHigh(AnalysisReport report) => report.issues.any(
 );
 
 /// Header label: [reportHealthLabel], but never calmer than the findings.
-String reportHealthLabelFor(AnalysisReport report) =>
-    reportHasActionableHigh(report)
+String reportHealthLabelFor(AnalysisReport report) => report.isFireMode
+    ? report.fireLevel.label
+    : reportHasActionableHigh(report)
     ? 'Needs Attention'
     : reportHealthLabel(report.overallScore);
 
 /// Header colour that matches [reportHealthLabelFor].
 Color reportHealthColorFor(AnalysisReport report) =>
-    reportHasActionableHigh(report)
+    report.isFireMode || reportHasActionableHigh(report)
     ? _Lux.danger
     : reportHealthColor(report.overallScore);
 
@@ -312,7 +315,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
         relatedAngles: related,
         initialAngleIndex: initialAngleIndex,
         timeline: _evidenceTimelineFor(issue),
-        onRetake: _reanalyzing
+        onRetake: _reanalyzing || _report.isFireMode
             ? null
             : () {
                 Navigator.of(context).pop();
@@ -923,6 +926,11 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                   _buildRetakeBanner(),
                   const SizedBox(height: 16),
                 ],
+                // Safety before the score.
+                if (report.isFireMode) ...[
+                  const FireSafetyBanner(key: Key('fire-safety-banner')),
+                  const SizedBox(height: 16),
+                ],
                 // House → Health
                 _reveal(
                   _scoreFade,
@@ -960,7 +968,8 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                   const SizedBox(height: 12),
                   _reveal(_statsFade, _buildQuickScanNote()),
                 ],
-                if (report.hasLimitedVisibility) ...[
+                // Nobody should go back for a closer photo of a burned house.
+                if (report.hasLimitedVisibility && !report.isFireMode) ...[
                   const SizedBox(height: 14),
                   _reveal(
                     _statsFade,
@@ -1023,7 +1032,9 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                 ],
                 // Timeline: only when findings fall in more than one bucket.
                 // With one bucket it would just repeat the cards above.
-                if (_timelineAddsSomething(allIssues)) ...[
+                // In fire mode everything else waits, so there is no schedule.
+                if (!report.isFireMode &&
+                    _timelineAddsSomething(allIssues)) ...[
                   const SizedBox(height: 28),
                   _reveal(
                     _severityFade,
@@ -1657,8 +1668,11 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
         ),
       ),
       child: Text(
-        'Quick Scan · one photo only. Other elevations are not covered — '
-        'treat findings as a first look. Run a Full Scan for multi-angle confidence.',
+        _report.isFireMode
+            ? 'Quick Scan · one photo only. Other sides of the house are not '
+                  'covered. Don’t go back for more photos until it is safe.'
+            : 'Quick Scan · one photo only. Other elevations are not covered — '
+                  'treat findings as a first look. Run a Full Scan for multi-angle confidence.',
         style: GoogleFonts.inter(
           fontSize: 13,
           height: 1.45,
@@ -1673,7 +1687,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
   /// photo; everything else is "Watch". The house diagram, its legend and
   /// the card accents all use this.
   TwinLevel _levelFor(AnalysisIssue issue) =>
-      issue.timeframe == FindingTimeframe.today && !issue.needsCloserPhoto
+      issue.isActNow
       ? TwinLevel.actNow
       : TwinLevel.watch;
 
@@ -1893,6 +1907,8 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                             ),
                           ),
                         ),
+                        // No sending people back to a burned house for photos.
+                        if (!_report.isFireMode)
                         Tooltip(
                           message: 'Retake $slotLabel',
                           child: TextButton(
@@ -2243,6 +2259,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
   }
 
   Widget _buildCostSummary(AnalysisReport report) {
+    if (report.isFireMode) return _buildFireEstimate(report);
     final withheld = CostCopy.isWithheldRange(report.estimatedRepairRange);
     final range = withheld
         ? CostCopy.withheld
@@ -2291,6 +2308,72 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
               height: 1.4,
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  /// Fire mode: no total, and smaller priced items listed apart.
+  Widget _buildFireEstimate(AnalysisReport report) {
+    final other = report.fireOtherItems;
+    TextStyle small({FontWeight weight = FontWeight.w500, Color? color}) =>
+        GoogleFonts.inter(
+          fontSize: 13,
+          height: 1.4,
+          fontWeight: weight,
+          color: color ?? _Lux.body,
+        );
+    return Container(
+      key: const Key('fire-estimate'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: BoxDecoration(
+        color: _Lux.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _Lux.border, width: 0.75),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Estimate',
+            style: small(weight: FontWeight.w600, color: _Lux.muted),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            CostCopy.fireNotPriced,
+            style: GoogleFonts.inter(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: _Lux.charcoalMid,
+              height: 1.35,
+            ),
+          ),
+          if (other.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text(
+              CostCopy.fireOtherItemsTitle,
+              style: small(weight: FontWeight.w700, color: _Lux.charcoal),
+            ),
+            const SizedBox(height: 6),
+            for (final item in other)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: Text(item.title, style: small())),
+                    const SizedBox(width: 12),
+                    Text(item.range, style: small(weight: FontWeight.w600)),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 2),
+            Text(
+              '${CostCopy.fireOtherItemsNote} ${CostCopy.inlineNote}',
+              style: small(color: _Lux.muted),
+            ),
+          ],
         ],
       ),
     );
@@ -2515,7 +2598,16 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
   }
 
   /// Pinned bar: get quotes (main action) and share the PDF.
+  Widget _barSlot({
+    required bool stacked,
+    required int flex,
+    required Widget child,
+  }) => stacked
+      ? SizedBox(width: double.infinity, child: child)
+      : Expanded(flex: flex, child: child);
+
   Widget _buildActionBar() {
+    final fire = _report.isFireMode;
     return Container(
       key: const Key('report-action-bar'),
       decoration: BoxDecoration(
@@ -2541,16 +2633,20 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
             heightFactor: 1,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
-              child: Row(
+              child: Flex(
+                // The fire label is too long to share a row on a phone.
+                direction: fire ? Axis.vertical : Axis.horizontal,
+                mainAxisSize: fire ? MainAxisSize.min : MainAxisSize.max,
                 children: [
-                  Expanded(
+                  _barSlot(
+                    stacked: fire,
                     flex: 3,
                     child: FilledButton.icon(
                       key: const Key('report-quote-button'),
                       onPressed: _requestQuote,
                       icon: const Icon(Icons.request_quote_rounded, size: 19),
-                      label: const Text(
-                        'Request a quote',
+                      label: Text(
+                        fire ? FireRules.quoteAction : 'Request a quote',
                         overflow: TextOverflow.ellipsis,
                       ),
                       style: FilledButton.styleFrom(
@@ -2567,8 +2663,9 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
+                  SizedBox(width: fire ? 0 : 10, height: fire ? 8 : 0),
+                  _barSlot(
+                    stacked: fire,
                     flex: 2,
                     child: OutlinedButton.icon(
                       key: const Key('report-share-button'),

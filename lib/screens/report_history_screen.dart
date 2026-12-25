@@ -1087,7 +1087,7 @@ class _ReportCard extends StatelessWidget {
         ? 'Exterior assessment'
         : report.report.conditionLabel.trim();
     final range = report.report.estimatedRepairRange.trim();
-    final rangeChip = range.isEmpty ? '' : CostCopy.labeled(range);
+    final rangeChip = range.isEmpty ? '' : CostCopy.chip(range);
 
     return Material(
       color: Colors.transparent,

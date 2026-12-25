@@ -146,6 +146,10 @@ This is an AI exterior screening tool — not a licensed home inspection, apprai
       'enter. A copy is also saved on this device. Your photos and full '
       'report are not sent with the quote request.';
 
+  /// Added to the footnote on a fire quote request.
+  static const quoteFootnoteFire =
+      'Your answers about the fire are sent with it.';
+
   /// [quoteSentBody] when requests go to the First Sign lead server.
   static const quoteSentBodyLeadRouter =
       'Your quote request went to a local contractor who covers your area, '

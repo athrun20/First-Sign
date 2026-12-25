@@ -24,6 +24,7 @@
 // Optional settings (Text):
 //   MAX_CONTRACTORS_PER_LEAD  Contractors who get each lead. Default 1
 //                             (each lead goes to one contractor only).
+//                             Fire leads always go to one, whatever this says.
 //   MAX_LEADS_PER_DAY         Leads accepted per day. Default 30, which
 //                             keeps a busy day inside Resend's free 100
 //                             emails a day (up to 3 emails per lead).
@@ -54,8 +55,15 @@ const TRADES = [
   "paint",
   "windows",
   "fascia",
+  "restoration",
   "general",
 ];
+
+// Exclusive fire lead prices in US dollars. A contractor with
+// "foundingPilot": true pays the pilot price. Fire leads are never shared.
+const FIRE_LEAD_PRICE = 300;
+const FIRE_LEAD_PILOT_PRICE = 175;
+const FIRE_LEAD_MAX_AGE_DAYS = 30;
 
 export default {
   async fetch(request, env) {
@@ -134,7 +142,7 @@ async function handleLead(request, env, cors) {
   }
 
   const contractors = await loadContractors(env);
-  const limit = positiveInt(env.MAX_CONTRACTORS_PER_LEAD, 1);
+  const limit = lead.fire ? 1 : positiveInt(env.MAX_CONTRACTORS_PER_LEAD, 1);
   const matches = matchContractors(contractors, lead.trades, lead.address);
   const chosen = matches.filter((m) => isEmail(m.contractor.email)).slice(0, limit);
 
@@ -145,7 +153,7 @@ async function handleLead(request, env, cors) {
       from,
       to: [m.contractor.email.trim()],
       reply_to: isEmail(lead.email) ? lead.email : undefined,
-      subject: `New First Sign lead · ${lead.address}`,
+      subject: `New First Sign ${lead.fire ? "FIRE lead" : "lead"} · ${lead.address}`,
       text: contractorEmail(lead, m),
     });
     if (ok) sentTo.push(m);
@@ -156,9 +164,10 @@ async function handleLead(request, env, cors) {
     to: [env.OWNER_EMAIL.trim()],
     reply_to: isEmail(lead.email) ? lead.email : undefined,
     subject:
-      sentTo.length > 0
+      (lead.fire ? "FIRE · " : "") +
+      (sentTo.length > 0
         ? `Lead sent to ${sentTo.map((m) => displayName(m.contractor)).join(", ")} · ${lead.address}`
-        : `Lead with no contractor yet · ${lead.address}`,
+        : `Lead with no contractor yet · ${lead.address}`),
     text: ownerEmail(lead, matches, sentTo),
   });
 
@@ -199,6 +208,11 @@ async function handleLead(request, env, cors) {
       trades: lead.trades,
       score: lead.score,
       sent_to: sentTo.map((m) => m.contractor.id),
+      ...(lead.fire && {
+        lead_type: "fire",
+        fire_date: lead.fire.date,
+        price_usd: sentTo.length > 0 ? fireLeadPrice(sentTo[0].contractor) : null,
+      }),
       result,
     }),
     { expirationTtl: LEAD_RECORD_TTL_SECONDS },
@@ -244,7 +258,18 @@ function parseLead(body) {
         )
       : [],
     honeypot: str("_gotcha", 200) !== "",
+    fire: null,
   };
+  if (str("lead_type", 20) === "fire") {
+    lead.fire = {
+      date: str("fire_date", 10),
+      claimOpen: str("insurance_claim_open", 20),
+      adjusterAssigned: str("adjuster_assigned", 20),
+      occupied: str("occupied", 20),
+    };
+    // Fire goes to restoration contractors, whatever else the report found.
+    lead.trades = ["restoration"];
+  }
 
   if (lead.id === "") return { ok: false, message: "The request had no id." };
   if (lead.name === "") return { ok: false, message: "Please add your name." };
@@ -378,6 +403,7 @@ function parseContractors(list) {
       phone: String(c.phone || "").trim().slice(0, 40),
       email,
       isActive: c.isActive !== false && c.active !== false,
+      ...(c.foundingPilot === true && { foundingPilot: true }),
     });
   }
   return { ok: true, contractors: out };
@@ -394,6 +420,12 @@ async function loadContractors(env) {
 function normalizeTrade(raw) {
   const t = raw.trim().toLowerCase();
   if (t === "") return t;
+  if (
+    t === "restoration" ||
+    /\bfire\b|(?:water|damage|disaster) restoration|restoration contractor|water damage/.test(t)
+  ) {
+    return "restoration";
+  }
   if (t === "roofing" || t.includes("roof") || t.includes("shingle")) {
     return "roofing";
   }
@@ -437,7 +469,10 @@ function matchContractors(contractors, trades, address) {
     if (!c || c.isActive === false) continue;
     const have = new Set((c.trades || []).map(normalizeTrade));
     let hit = [...have].filter((t) => needed.has(t));
-    if (hit.length === 0 && have.has("general")) hit = ["general"];
+    // A fire job needs a restoration contractor, not a generalist.
+    if (hit.length === 0 && have.has("general") && !needed.has("restoration")) {
+      hit = ["general"];
+    }
     if (hit.length === 0) continue;
 
     const areas = (c.serviceAreas || []).filter((a) => String(a).trim() !== "");
@@ -529,6 +564,7 @@ function contractorEmail(lead, match) {
     `Property: ${lead.address}`,
     `Best time: ${lead.preferredContact || "Anytime"}`,
     "",
+    ...fireLines(lead),
     ...reportLines(lead),
     "",
     `Matched on: ${match.matchedTrades.join(", ")}`,
@@ -566,6 +602,8 @@ function ownerEmail(lead, matches, sentTo) {
     `Property: ${lead.address}`,
     `Best time: ${lead.preferredContact || "Anytime"}`,
     "",
+    ...fireLines(lead),
+    ...fireOwnerLines(lead, sentTo),
     ...reportLines(lead),
     "",
     `Trades: ${lead.trades.join(", ") || "(none)"}`,
@@ -595,6 +633,47 @@ function homeownerEmail(lead, contractorsNotified) {
     "",
     "First Sign",
   ].join("\n");
+}
+
+/** The homeowner's answers about the fire. Empty on other leads. */
+function fireLines(lead) {
+  if (!lead.fire) return [];
+  const f = lead.fire;
+  return [
+    "FIRE LEAD (sent to one contractor only)",
+    `Date of the fire: ${f.date || "(not given)"}`,
+    `Insurance claim open: ${f.claimOpen || "(not given)"}`,
+    `Adjuster assigned: ${f.adjusterAssigned || "(not given)"}`,
+    `Anyone living there now: ${f.occupied || "(not given)"}`,
+    "",
+  ];
+}
+
+/** Billing and checks, for the owner's copy only. */
+function fireOwnerLines(lead, sentTo, now = Date.now()) {
+  if (!lead.fire) return [];
+  const lines = sentTo.map(
+    (m) => `Price: $${fireLeadPrice(m.contractor)} to ${displayName(m.contractor)}`,
+  );
+  const at = Date.parse(lead.fire.date);
+  if (!Number.isNaN(at)) {
+    const days = Math.floor((now - at) / 86400000);
+    if (days > FIRE_LEAD_MAX_AGE_DAYS) {
+      lines.push(
+        `The fire was ${days} days ago. Over ${FIRE_LEAD_MAX_AGE_DAYS} days doesn't count as a fire lead.`,
+      );
+    }
+  }
+  if (/\bnj\b|new jersey/i.test(lead.address)) {
+    lines.push(
+      "New Jersey: check that the contractor holds state home improvement contractor registration.",
+    );
+  }
+  return lines.length > 0 ? [...lines, ""] : [];
+}
+
+function fireLeadPrice(contractor) {
+  return contractor.foundingPilot === true ? FIRE_LEAD_PILOT_PRICE : FIRE_LEAD_PRICE;
 }
 
 function reportLines(lead) {
@@ -723,5 +802,6 @@ export const testing = {
   contractorEmail,
   ownerEmail,
   homeownerEmail,
+  fireOwnerLines,
   isEmail,
 };

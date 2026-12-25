@@ -14,6 +14,7 @@ import '../models/contractor_models.dart';
 /// 3. **Service area** — empty `serviceAreas` = national/fallback (passes any
 ///    property). Otherwise at least one area token must overlap the property
 ///    address / city / zip string (case-insensitive substring either way).
+///    Fire-mode reports need only `restoration`, and `general` doesn't cover it.
 /// 4. **No force-send** — if nothing qualifies, return an empty list.
 /// 5. **Ranking** — more / higher-severity trade hits score higher; specific
 ///    area beats national fallback; name is a stable tie-breaker.
@@ -87,6 +88,8 @@ abstract final class ContractorMatching {
     AnalysisReport report, {
     int topFindingLimit = defaultTopFindingLimit,
   }) {
+    // A fire lead goes to fire and water restoration, not to roofers.
+    if (report.isFireMode) return {ContractorTrade.restoration};
     final issues = report.issuesByPriority;
     if (issues.isEmpty) return {};
 
@@ -212,6 +215,8 @@ abstract final class ContractorMatching {
     if (contractor.isEmpty || needed.isEmpty) return {};
     final hit = contractor.intersection(needed);
     if (hit.isNotEmpty) return hit;
+    // A fire job needs a restoration contractor, not a generalist.
+    if (needed.contains(ContractorTrade.restoration)) return {};
     // Generalists cover any finding set when no specialty tag matched.
     if (contractor.contains(ContractorTrade.general)) {
       return {ContractorTrade.general};

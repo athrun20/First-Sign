@@ -259,13 +259,17 @@ void main() {
       final scrollable = tester.state<ScrollableState>(
         find.byType(Scrollable).first,
       );
-      expect(scrollable.position.pixels, 0);
-      await tester.tap(find.byKey(const ValueKey('twin-pin-3')));
+      // The fire banner pushes the house down, so scroll to the pin first.
+      final pin = find.byKey(const ValueKey('twin-pin-3'));
+      await tester.ensureVisible(pin);
+      await tester.pump();
+      final before = scrollable.position.pixels;
+      await tester.tap(pin);
       // One frame runs the scroll request, the next ones run its animation.
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(scrollable.position.pixels, greaterThan(0));
+      expect(scrollable.position.pixels, greaterThan(before));
     });
 
     testWidgets("the worst finding's photo sits beside the score",

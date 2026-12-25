@@ -7,6 +7,7 @@ import '../legal/cost_copy.dart';
 import '../legal/privacy_copy.dart';
 import '../models/analysis_models.dart';
 import '../models/capture_models.dart';
+import '../models/fire_rules.dart';
 import 'branding_store.dart';
 import 'finding_retake_service.dart';
 import 'image_codec_util.dart';
@@ -239,6 +240,10 @@ class ReportPdfService {
               report: report,
             ),
             pw.SizedBox(height: 26),
+            if (report.isFireMode) ...[
+              _fireBanner(),
+              pw.SizedBox(height: 16),
+            ],
             _scoreHero(report: report, scoreColor: scoreColor),
             pw.SizedBox(height: 16),
             _metaStatsRow(report: report, findings: ordered.length),
@@ -280,7 +285,7 @@ class ReportPdfService {
 
           widgets.addAll([
             pw.SizedBox(height: 16),
-            _sectionHeader('Planning range'),
+            _sectionHeader(report.isFireMode ? 'Estimate' : 'Planning range'),
             pw.SizedBox(height: 14),
             _planningRangeCard(report),
           ]);
@@ -1335,7 +1340,84 @@ class ReportPdfService {
     );
   }
 
+  pw.Widget _fireBanner() {
+    pw.TextStyle style(double size, {bool bold = false}) => pw.TextStyle(
+      fontSize: size,
+      height: 1.4,
+      color: PdfColors.white,
+      fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+    );
+    return pw.Container(
+      width: double.infinity,
+      padding: const pw.EdgeInsets.all(16),
+      decoration: pw.BoxDecoration(
+        color: PdfColor.fromHex('#B91C1C'),
+        borderRadius: pw.BorderRadius.circular(12),
+      ),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(pdfSafe(FireRules.bannerTitle), style: style(13, bold: true)),
+          pw.SizedBox(height: 6),
+          for (final step in FireRules.bannerSteps)
+            pw.Padding(
+              padding: const pw.EdgeInsets.only(top: 3),
+              child: pw.Text(pdfSafe('- $step'), style: style(10)),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Fire mode: no total, and smaller priced items listed apart.
+  pw.Widget _fireEstimateCard(AnalysisReport report) {
+    final other = report.fireOtherItems;
+    final body = pw.TextStyle(
+      fontSize: 9.5,
+      height: 1.5,
+      color: _PdfLux.body,
+    );
+    return pw.Container(
+      width: double.infinity,
+      padding: const pw.EdgeInsets.fromLTRB(18, 16, 18, 16),
+      decoration: pw.BoxDecoration(
+        color: _PdfLux.cardFill,
+        borderRadius: pw.BorderRadius.circular(12),
+        border: pw.Border.all(color: _PdfLux.border, width: 0.65),
+      ),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(
+            pdfSafe(CostCopy.fireNotPriced),
+            style: pw.TextStyle(
+              fontSize: 12,
+              fontWeight: pw.FontWeight.bold,
+              color: _PdfLux.charcoal,
+              height: 1.35,
+            ),
+          ),
+          if (other.isNotEmpty) ...[
+            pw.SizedBox(height: 12),
+            pw.Text(
+              CostCopy.fireOtherItemsTitle,
+              style: body.copyWith(fontWeight: pw.FontWeight.bold),
+            ),
+            for (final o in other)
+              pw.Text(pdfSafe('${o.title}: ${o.range}'), style: body),
+            pw.SizedBox(height: 4),
+            pw.Text(
+              pdfSafe('${CostCopy.fireOtherItemsNote} ${CostCopy.inlineNote}'),
+              style: body,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   pw.Widget _planningRangeCard(AnalysisReport report) {
+    if (report.isFireMode) return _fireEstimateCard(report);
     return pw.Container(
       width: double.infinity,
       padding: const pw.EdgeInsets.fromLTRB(18, 16, 18, 16),

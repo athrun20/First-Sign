@@ -21,6 +21,48 @@ abstract final class ContactWindows {
   ];
 }
 
+/// What the homeowner answered about the fire on the quote form.
+class FireLeadAnswers {
+  const FireLeadAnswers({
+    required this.fireDate,
+    required this.claimOpen,
+    required this.adjusterAssigned,
+    required this.occupied,
+  });
+
+  static const choices = ['Yes', 'No', 'Not sure'];
+
+  /// yyyy-mm-dd.
+  final String fireDate;
+  final String claimOpen;
+  final String adjusterAssigned;
+  final String occupied;
+
+  /// Plain lines for emails and the lead screen.
+  List<String> get lines => [
+    'Date of the fire: $fireDate',
+    'Insurance claim open: $claimOpen',
+    'Adjuster assigned: $adjusterAssigned',
+    'Anyone living there now: $occupied',
+  ];
+
+  Map<String, dynamic> toJson() => {
+    'fire_date': fireDate,
+    'insurance_claim_open': claimOpen,
+    'adjuster_assigned': adjusterAssigned,
+    'occupied': occupied,
+  };
+
+  static FireLeadAnswers? fromJson(Object? json) => json is! Map
+      ? null
+      : FireLeadAnswers(
+          fireDate: json['fire_date'] as String? ?? '',
+          claimOpen: json['insurance_claim_open'] as String? ?? '',
+          adjusterAssigned: json['adjuster_assigned'] as String? ?? '',
+          occupied: json['occupied'] as String? ?? '',
+        );
+}
+
 /// A homeowner quote request with an attached report snapshot + photos.
 class QuoteLead {
   final String id;
@@ -45,6 +87,9 @@ class QuoteLead {
   /// Compressed photos for contractor follow-up.
   final List<SavedPhoto> photos;
 
+  /// Answers about the fire. Null on every other lead.
+  final FireLeadAnswers? fireAnswers;
+
   QuoteLead({
     required this.id,
     required this.name,
@@ -59,6 +104,7 @@ class QuoteLead {
     required this.reportSnapshot,
     this.savedReportId,
     this.photos = const [],
+    this.fireAnswers,
   });
 
   factory QuoteLead.fromReport({
@@ -71,6 +117,7 @@ class QuoteLead {
     required AnalysisReport report,
     String? savedReportId,
     List<SavedPhoto> photos = const [],
+    FireLeadAnswers? fireAnswers,
   }) {
     final now = DateTime.now();
     return QuoteLead(
@@ -87,8 +134,11 @@ class QuoteLead {
       reportSnapshot: report,
       savedReportId: savedReportId,
       photos: photos,
+      fireAnswers: fireAnswers,
     );
   }
+
+  bool get isFireLead => reportSnapshot.isFireMode;
 
   int get photoCount =>
       photos.isNotEmpty ? photos.length : reportSnapshot.photoCount;
@@ -147,6 +197,7 @@ class QuoteLead {
           .map((e) => SavedPhoto.fromJson(Map<String, dynamic>.from(e as Map)))
           .where((p) => p.bytes.isNotEmpty)
           .toList(),
+      fireAnswers: FireLeadAnswers.fromJson(json['fireAnswers']),
     );
   }
 
@@ -164,6 +215,7 @@ class QuoteLead {
     'reportSnapshot': reportSnapshot.toJson(),
     'savedReportId': savedReportId,
     'photos': photos.map((p) => p.toJson()).toList(),
+    if (fireAnswers != null) 'fireAnswers': fireAnswers!.toJson(),
   };
 
   QuoteLead copyWith({
@@ -176,6 +228,7 @@ class QuoteLead {
     String? contractorNotes,
     String? status,
     List<SavedPhoto>? photos,
+    FireLeadAnswers? fireAnswers,
   }) {
     return QuoteLead(
       id: id,
@@ -191,6 +244,7 @@ class QuoteLead {
       reportSnapshot: reportSnapshot,
       savedReportId: savedReportId,
       photos: photos ?? this.photos,
+      fireAnswers: fireAnswers ?? this.fireAnswers,
     );
   }
 }

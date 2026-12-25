@@ -16,6 +16,14 @@ abstract final class CostCopy {
   /// Shown when the AI was clear about a finding but gave no price for it.
   static const notPriced = 'Not priced from photos';
 
+  /// Fire mode opens the estimate with this instead of a dollar range.
+  static const fireNotPriced =
+      'Not priced from photos. Fire repairs need an on-site estimate from a '
+      'restoration contractor.';
+
+  static const fireOtherItemsTitle = 'Other items';
+  static const fireOtherItemsNote = 'May be part of the fire repair.';
+
   /// Footnote under report cards, PDFs, and quote summaries.
   static const footnote =
       'Ranges are screening ballparks for conversation only. A site visit sets real scope and price.';
@@ -41,13 +49,19 @@ abstract final class CostCopy {
   /// Compact dollar text, or [withheld] — never invents a number.
   static String compact(String raw) {
     if (isWithheldRange(raw)) return withheld;
+    if (raw == fireNotPriced) return raw;
     final cleaned = stripDecorations(raw);
     return cleaned.isEmpty ? withheld : cleaned;
   }
 
+  /// [labeled], short enough for a chip.
+  static String chip(String raw) =>
+      raw == fireNotPriced ? notPriced : labeled(raw);
+
   /// `[shortLabel] $1,200 – $3,200`, or [withheld].
   static String labeled(String raw) {
     if (isWithheldRange(raw)) return withheld;
+    if (raw == fireNotPriced) return raw;
     final cleaned = stripDecorations(raw);
     if (cleaned.isEmpty) return withheld;
     final lower = cleaned.toLowerCase();

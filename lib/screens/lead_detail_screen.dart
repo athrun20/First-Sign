@@ -198,6 +198,17 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
               }
             }
 
+            if (l.fireAnswers case final fire?) {
+              widgets.addAll([
+                pw.SizedBox(height: 12),
+                pw.Text(
+                  'Fire lead',
+                  style: const pw.TextStyle(fontWeight: pw.FontWeight.bold),
+                ),
+                for (final line in fire.lines) pw.Text(safe(line)),
+              ]);
+            }
+
             if (l.homeownerNotes.isNotEmpty) {
               widgets.addAll([
                 pw.SizedBox(height: 12),
@@ -497,6 +508,18 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                     color: AppLux.muted,
                   ),
                 ),
+                if (l.isFireLead) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    ['Fire lead', ...?l.fireAnswers?.lines].join('\n'),
+                    style: GoogleFonts.inter(
+                      fontSize: 13,
+                      height: 1.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppLux.danger,
+                    ),
+                  ),
+                ],
                 if (l.hasPhotos) ...[
                   const SizedBox(height: 14),
                   Text(

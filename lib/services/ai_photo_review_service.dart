@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../models/analysis_stage.dart';
 import '../models/analysis_models.dart';
 import '../models/capture_models.dart';
+import '../models/fire_rules.dart';
 import 'image_codec_util.dart';
 
 /// Which AI model service reviews the photos.
@@ -432,14 +433,17 @@ class AiPhotoReviewService {
         byTitleAndPhoto[key] = issue;
       }
     }
+    // Burn-through described in the first look must not get lost.
+    final keepFirstNotes =
+        second.photoNotes.isEmpty ||
+        (first.fireLevel == FireLevel.burnThrough &&
+            second.fireLevel != FireLevel.burnThrough &&
+            first.photoNotes.isNotEmpty);
     return buildReport(
       byTitleAndPhoto.values.toList(),
       photoCount,
       first.analysisSource,
-    ).copyWith(
-      photoNotes: second.photoNotes.isNotEmpty
-          ? second.photoNotes
-          : first.photoNotes,
+      photoNotes: keepFirstNotes ? first.photoNotes : second.photoNotes,
     );
   }
 
@@ -560,7 +564,7 @@ Report only what you can actually see in the pixels. A photo's label (for exampl
 
 Roofs can be asphalt shingle, metal, tile, slate, wood or flat membrane. Use the shingle titles (Missing / Damaged Shingles, Shingle Granule Loss & Aging) only for shingle roofs, and describe the roof as the material you actually see. Reflections, shadows, seams, ribs, dirt and normal color variation are not wear. Report Roof Surface Wear only when you can point to specific worn areas; a roof that looks new or evenly colored gets no roof finding. For broken, slipped or missing tiles, slates or metal panels, use Missing / Broken Roof Tiles or Panels, not Roof Surface Wear.
 
-Fire damage is its own finding. When you see charring, soot, melted or burned siding, or a roof or wall burned through or open to the sky, report Fire / Smoke Damage as High and say plainly in what_i_see that it is fire damage. A roof that is gone or open to the sky is High even when no shingles are visible.
+Fire damage is its own finding. When you see charring, soot, melted or burned siding, or a roof or wall burned through or open to the sky, report Fire / Smoke Damage as High and say plainly in what_i_see that it is fire damage. A roof that is gone or open to the sky is High even when no shingles are visible. When a roof or wall is burned through, framing is charred, a floor is open to the sky, or part of the house has collapsed, use those exact words in what_i_see and photo_notes; when fire or smoke only marked the surface, say so and do not use them.
 
 Before listing findings, write photo_notes: one short line for each photo, in order, saying what damage you see in that photo or "no damage seen". For each photo, check the roof covering, the walls and siding, every window and door (broken, cracked or missing glass, an empty or boarded frame), the gutters and trim, and the foundation, even when another photo shows a bigger problem. Then make sure every damage you noted has a finding.
 
@@ -767,7 +771,8 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
       byTitleAndPhoto.values.toList(),
       photoCount,
       source,
-    ).copyWith(photoNotes: notes.take(photoCount).toList());
+      photoNotes: notes.take(photoCount).toList(),
+    );
   }
 
   /// Some models wrap JSON in a ```json fence even when asked not to.
@@ -851,8 +856,9 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
   static AnalysisReport buildReport(
     List<AnalysisIssue> issues,
     int photoCount,
-    String source,
-  ) {
+    String source, {
+    List<String> photoNotes = const [],
+  }) {
     final ordered = [...issues]
       ..sort((a, b) {
         final s = _rank(b.severity) - _rank(a.severity);
@@ -880,11 +886,7 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
     }
     final high = seen['High'] ?? 0;
     final medium = seen['Medium'] ?? 0;
-    final majorFire = ordered.any(isMajorFireFinding);
-    if (majorFire) {
-      // A burned-out house is not "one item to fix": it scores Poor.
-      score = min(score, fireScoreCap.toDouble());
-    } else if (high >= 2) {
+    if (high >= 2) {
       score = min(score, 60);
     } else if (high == 1) {
       score = min(score, 76);
@@ -901,9 +903,6 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
       label = photoCount == 1
           ? 'Good — No elevated defects from this single angle (screening)'
           : 'Excellent — Photos suggest a strong exterior (screening)';
-    } else if (majorFire) {
-      // The Full story's next line says who should assess it.
-      label = 'Poor — Major fire damage (screening)';
     } else if (onlyLimited) {
       label =
           'Limited visibility — retake in better light for a confident screening';
@@ -926,17 +925,9 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
       estimatedRepairRange: _repairRange(ordered),
       analysisSource: source,
       photoCount: photoCount,
-    );
+      photoNotes: photoNotes,
+    ).withFireRules();
   }
-
-  /// Highest score a report with major fire damage can show.
-  static const int fireScoreCap = 40;
-
-  /// A clear, high-severity fire finding (not one that needs a closer photo).
-  static bool isMajorFireFinding(AnalysisIssue issue) =>
-      issue.isFireDamageFinding &&
-      issue.severity == 'High' &&
-      !issue.needsCloserPhoto;
 
   static String _repairRange(List<AnalysisIssue> issues) {
     if (issues.isEmpty) return '\$0';
@@ -959,7 +950,7 @@ If none of the photos show the outside of a house, set shows_home_exterior to fa
             !issue.needsCloserPhoto &&
             !RegExp(r'\$[0-9,]+\s*[–-]\s*\$[0-9,]+').hasMatch(issue.cost))
           issue.isFireDamageFinding
-              ? 'fire damage'
+              ? 'possible fire damage'
               : issue.storyTitle.toLowerCase(),
     ];
     final names = unpriced.toSet().join(' and ');
