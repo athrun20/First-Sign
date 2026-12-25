@@ -111,8 +111,8 @@ void main() {
     final report = parse([
       _fire(photo: 1, location: 'Upper story wall and roof line'),
     ]);
-    expect(report.overallScore, lessThanOrEqualTo(40));
-    expect(report.conditionLabel, startsWith('Poor'));
+    expect(report.overallScore, lessThanOrEqualTo(15));
+    expect(report.conditionLabel, startsWith('Unsafe'));
     expect(report.scoreMeaning, contains('Major fire damage'));
     expect(report.scoreMeaning, isNot(contains('Targeted repairs')));
   });

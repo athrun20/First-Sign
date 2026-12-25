@@ -1,9 +1,12 @@
 // Shared AI analysis models used by the report UI and PDF export.
 
+import 'dart:math' show min;
+
 import 'package:flutter/material.dart';
 
 import '../legal/cost_copy.dart';
 import '../legal/privacy_copy.dart';
+import 'fire_rules.dart';
 import 'twin_zone.dart';
 
 /// One normalized attention sample in image space (0–1).
@@ -138,6 +141,11 @@ class AnalysisIssue {
   /// sheet then shows those words instead of stock cues for the title.
   final bool fromAiReview;
 
+  /// True for everything but the fire itself in a fire-mode report: the
+  /// repair waits until a pro says the house is safe. Set by
+  /// [AnalysisReport.withFireRules].
+  final bool waitsOnSafetyCheck;
+
   const AnalysisIssue({
     required this.title,
     required this.location,
@@ -154,6 +162,7 @@ class AnalysisIssue {
     this.highlightHeight,
     this.attentionSamples,
     this.fromAiReview = false,
+    this.waitsOnSafetyCheck = false,
   });
 
   /// True when a usable Vision (or refined) box is stored.
@@ -191,18 +200,24 @@ class AnalysisIssue {
   /// that already show the label.
   String get planningCostValue {
     if (CostCopy.isWithheldRange(cost)) return _noRangeLabel;
+    if (waitsOnSafetyCheck) {
+      return '${CostCopy.compact(cost)}. ${CostCopy.fireOtherItemsNote}';
+    }
     return CostCopy.compact(cost);
   }
 
   String get planningCostLabel {
     if (CostCopy.isWithheldRange(cost)) return _noRangeLabel;
+    // In fire mode the range is listed once, under the estimate.
+    if (waitsOnSafetyCheck) return CostCopy.fireOtherItemsNote;
     return CostCopy.labeled(cost);
   }
 
   /// What to say when there is no dollar range. An AI finding the model was
   /// sure of, but could not price from photos, is not "weak evidence".
   String get _noRangeLabel =>
-      fromAiReview && !needsCloserPhoto && confidence >= 65
+      isFirePriority ||
+          (fromAiReview && !needsCloserPhoto && confidence >= 65)
       ? CostCopy.notPriced
       : CostCopy.withheld;
 
@@ -242,6 +257,7 @@ class AnalysisIssue {
     final t = title.trim();
     if (t.isEmpty) return 'Exterior screening note';
     final lower = t.toLowerCase();
+    if (isPossibleFireOnly) return _possibleFireTitle;
 
     // Rewrite engine classification labels before the "already hedged" path.
     // "Roof Surface Wear / Possible Impact" contains "possible" but is not a
@@ -335,6 +351,7 @@ class AnalysisIssue {
 
   /// Plain-language finding name for story sentences.
   String get storyTitle {
+    if (isPossibleFireOnly) return _possibleFireTitle;
     final t = title.trim();
     return t.isEmpty ? 'Exterior concern' : t;
   }
@@ -504,6 +521,12 @@ class AnalysisIssue {
       return 'Left alone, small exterior openings tend to grow with seasons and raise later repair scope.';
     }();
 
+    if (waitsOnSafetyCheck) {
+      return 'Impact if delayed: $system The safety check still comes first.';
+    }
+    if (isFirePriority) {
+      return 'Impact if delayed: Fire can weaken framing in ways a photo can’t show, and rain through open areas adds water damage.';
+    }
     final urgency = switch (severity) {
       'High' =>
         'Acting within 1–2 weeks usually costs less than waiting for secondary damage.',
@@ -517,6 +540,10 @@ class AnalysisIssue {
 
   /// Clear recommended next step.
   String get storyRecommendation {
+    if (isPossibleFireOnly) {
+      return 'Recommended: ${FireRules.possibleFireLine}';
+    }
+    if (waitsOnSafetyCheck) return 'Recommended: $afterSafetyCheckAdvice';
     if (needsCloserPhoto) {
       return 'Recommended: retake a sharp close-up of $storyTitle in good light, then re-run screening or show a pro.';
     }
@@ -542,6 +569,9 @@ class AnalysisIssue {
 
   /// FirstSign AI next-step line for finding cards — does not repeat the title.
   String get companionNextStep {
+    if (isPossibleFireOnly) return FireRules.possibleFireLine;
+    if (waitsOnSafetyCheck) return afterSafetyCheckAdvice;
+    if (isFirePriority) return 'Address now: ${_fireRepairSteps.first}';
     if (needsCloserPhoto) {
       return 'A closer, well-lit photo would raise confidence before treating this as firm.';
     }
@@ -576,6 +606,7 @@ class AnalysisIssue {
         cost.toUpperCase() != 'TBD' &&
         !cost.toLowerCase().startsWith('tbd') &&
         cost.contains('\$') &&
+        !waitsOnSafetyCheck &&
         !needsCloserPhoto &&
         confidence >= 70;
     final parts = <String>[
@@ -665,6 +696,7 @@ class AnalysisIssue {
     bool clearHighlight = false,
     bool clearAttention = false,
     bool? fromAiReview,
+    bool? waitsOnSafetyCheck,
   }) {
     return AnalysisIssue(
       title: title ?? this.title,
@@ -690,6 +722,7 @@ class AnalysisIssue {
           ? null
           : (attentionSamples ?? this.attentionSamples),
       fromAiReview: fromAiReview ?? this.fromAiReview,
+      waitsOnSafetyCheck: waitsOnSafetyCheck ?? this.waitsOnSafetyCheck,
     );
   }
 
@@ -766,8 +799,11 @@ class AnalysisIssue {
   /// When this finding should be handled. The report's Recommended Timeline
   /// and the finding's priority line both read this, so they always agree.
   FindingTimeframe get timeframe {
+    if (isFirePriority) return FindingTimeframe.today;
+    if (isPossibleFireOnly) return FindingTimeframe.within30Days;
     switch (severity) {
       case 'High':
+        if (waitsOnSafetyCheck) return FindingTimeframe.within30Days;
         return needsCloserPhoto || confidence >= 85
             ? FindingTimeframe.today
             : FindingTimeframe.within30Days;
@@ -780,6 +816,9 @@ class AnalysisIssue {
 
   /// Priority wording, matching the timeline bucket from [timeframe].
   String get surfaceTimeline {
+    if (waitsOnSafetyCheck) return 'After the safety check';
+    if (isFirePriority) return 'Address now';
+    if (isPossibleFireOnly) return 'Have a pro confirm';
     switch (timeframe) {
       case FindingTimeframe.today:
         return needsCloserPhoto
@@ -798,6 +837,80 @@ class AnalysisIssue {
   bool get isFireDamageFinding {
     final t = title.toLowerCase();
     return t.contains('fire') || t.contains('smoke');
+  }
+
+  /// A fire or smoke finding certain enough to put the report in fire mode.
+  bool get isConfirmedFire =>
+      isFireDamageFinding && confidence >= FireRules.minConfidence;
+
+  /// The AI's own words describe a burned-through roof, charred framing,
+  /// open sky or collapse from fire. Stock text never counts.
+  bool get describesBurnThrough =>
+      fromAiReview &&
+      FireRules.describesBurnThrough(
+        '$location. $insight',
+        fireSeen: isFireDamageFinding,
+      );
+
+  /// Fire that comes before everything else in the report.
+  bool get isFirePriority => isConfirmedFire || describesBurnThrough;
+
+  /// A fire finding too uncertain for fire mode: shown as a normal finding
+  /// that asks for a pro to confirm it.
+  bool get isPossibleFireOnly => isFireDamageFinding && !isFirePriority;
+
+  static const _possibleFireTitle = 'Possible fire / smoke damage';
+
+  /// Due today and clear enough to act on. Burn-through counts even when
+  /// the AI would like a closer photo: nobody should go take one.
+  bool get isActNow =>
+      timeframe == FindingTimeframe.today &&
+      (!needsCloserPhoto || isFirePriority);
+
+  /// Fire-mode order: 0 fire and structural, 1 openings that let water in,
+  /// 2 hazards to people, 3 everything else.
+  int get fireModeRank {
+    if (isFireDamageFinding || isFirePriority) return 0;
+    final t = title.toLowerCase();
+    if (t.contains('structural') ||
+        (t.contains('foundation') &&
+            (t.contains('crack') || t.contains('settlement')))) {
+      return 0;
+    }
+    if ((t.contains('window') || t.contains('glass')) &&
+        (t.contains('broken') || t.contains('damaged'))) {
+      return 1;
+    }
+    if ((t.contains('missing') || t.contains('broken')) &&
+        (t.contains('shingle') || t.contains('roof'))) {
+      return 1;
+    }
+    final said = fromAiReview ? insight.toLowerCase() : '';
+    if (isTornSidingFinding ||
+        RegExp(
+          r'\b(?:hanging|dangling|loose glass|could fall|may fall)\b',
+        ).hasMatch(said)) {
+      return 2;
+    }
+    return 3;
+  }
+
+  /// What to do about this item once the fire safety check is done.
+  String get afterSafetyCheckAdvice {
+    const once = 'once a pro says the house is safe to approach.';
+    final t = title.toLowerCase();
+    if ((t.contains('window') || t.contains('glass')) &&
+        (t.contains('broken') || t.contains('damaged'))) {
+      return 'Board up the window $once';
+    }
+    if (isTornSidingFinding) return 'Have loose siding removed $once';
+    if (t.contains('roof') || t.contains('shingle')) {
+      return 'Have open roof areas covered $once';
+    }
+    if (fireModeRank == 0) {
+      return 'Ask the structural engineer to look at this during the safety check.';
+    }
+    return 'Look at this again $once';
   }
 
   /// Siding the AI describes as torn, loose, hanging, missing, warped or
@@ -1349,7 +1462,19 @@ class AnalysisIssue {
             t.contains('damaged window') ||
             t.contains('damaged glass'));
 
-    if (isFireDamageFinding) return _fireRepairSteps;
+    if (isPossibleFireOnly) {
+      return const [
+        FireRules.possibleFireLine,
+        'Keep clear of the area until someone has looked at it.',
+      ];
+    }
+    if (waitsOnSafetyCheck) {
+      return [
+        afterSafetyCheckAdvice,
+        'Ask the restoration contractor if this is part of the fire repair.',
+      ];
+    }
+    if (isFirePriority) return _fireRepairSteps;
 
     // Broken glazing — not cladding board repairs.
     if (isBrokenGlass) {
@@ -1523,8 +1648,8 @@ class AnalysisIssue {
 
   static const _fireRepairSteps = [
     'Stay out of and away from burned areas until a pro says they are safe.',
-    'Cover open roof and wall areas to keep rain out of the framing.',
-    'Photograph everything and contact your insurer before cleanup or repairs.',
+    'Have a restoration contractor cover open roof and wall areas to keep rain out.',
+    'Take photos from a safe distance and contact your insurer before cleanup or repairs.',
     'Have a fire restoration contractor or structural engineer check the framing.',
   ];
 
@@ -1633,6 +1758,7 @@ class AnalysisIssue {
       highlightHeight: (json['highlightHeight'] as num?)?.toDouble(),
       attentionSamples: _attentionFromJson(json['attentionSamples']),
       fromAiReview: json['fromAiReview'] as bool? ?? false,
+      waitsOnSafetyCheck: json['waitsOnSafetyCheck'] as bool? ?? false,
     );
   }
 
@@ -1651,6 +1777,7 @@ class AnalysisIssue {
     if (highlightWidth != null) 'highlightWidth': highlightWidth,
     if (highlightHeight != null) 'highlightHeight': highlightHeight,
     if (fromAiReview) 'fromAiReview': true,
+    if (waitsOnSafetyCheck) 'waitsOnSafetyCheck': true,
     if (attentionSamples != null && attentionSamples!.isNotEmpty)
       'attentionSamples': [
         for (final s in attentionSamples!) s.toJson(),
@@ -1727,10 +1854,124 @@ class AnalysisReport {
   int get mediumCount => issues.where((i) => i.severity == 'Medium').length;
   int get lowCount => issues.where((i) => i.severity == 'Low').length;
 
+  /// The AI's own words about this scan: its findings and photo notes.
+  List<String> get _aiWords => [
+    for (final i in issues)
+      if (i.fromAiReview) '${i.location}. ${i.insight}',
+    ...photoNotes,
+  ];
+
+  /// How serious the fire damage is. One photo is enough, so Quick Scans
+  /// follow the same rule.
+  FireLevel get fireLevel {
+    final words = _aiWords;
+    final fireSeen =
+        issues.any((i) => i.isFireDamageFinding) ||
+        words.any(FireRules.mentionsFire);
+    if (fireSeen &&
+        words.any(
+          (w) => FireRules.describesBurnThrough(w, fireSeen: true),
+        )) {
+      return FireLevel.burnThrough;
+    }
+    return issues.any((i) => i.isConfirmedFire)
+        ? FireLevel.limited
+        : FireLevel.none;
+  }
+
+  bool get isFireMode => fireLevel != FireLevel.none;
+
+  /// "Unsafe: major fire damage to the roof and upper floor."
+  String get _fireConditionLabel {
+    final level = fireLevel;
+    final fire = issues.where((i) => i.isFireDamageFinding || i.isFirePriority);
+    var areas = FireRules.areasIn(fire.map((i) => i.location).join('. '));
+    if (areas.isEmpty) {
+      areas = FireRules.areasIn(fire.map((i) => i.insight).join('. '));
+    }
+    final kind = level == FireLevel.burnThrough
+        ? 'major fire damage'
+        : FireRules.isSmokeOnly(fire.map((i) => i.insight).join('. '))
+        ? 'smoke damage'
+        : 'fire damage';
+    return '${level.label}: $kind to the ${areas.isEmpty ? 'house' : areas}.';
+  }
+
+  /// This report with the fire rules applied: capped score, label, order,
+  /// no dollar total. Returns the report unchanged when there is no fire,
+  /// and applying it twice changes nothing.
+  AnalysisReport withFireRules() {
+    final level = fireLevel;
+    if (level == FireLevel.none) return this;
+    var found = issues;
+    // The AI can describe a burned-open roof in its photo notes and still
+    // leave it out of the findings. The fire must be on the list.
+    if (!found.any((i) => i.isFireDamageFinding || i.isFirePriority)) {
+      final at = photoNotes.indexWhere(
+        (n) => FireRules.describesBurnThrough(n, fireSeen: true),
+      );
+      if (at >= 0) {
+        final areas = FireRules.areasIn(photoNotes[at]);
+        found = [
+          AnalysisIssue(
+            title: 'Fire / Smoke Damage',
+            location: areas.isEmpty
+                ? 'Exterior'
+                : areas[0].toUpperCase() + areas.substring(1),
+            severity: 'High',
+            cost: 'TBD',
+            // The notes carry no confidence, so use the lowest that counts.
+            confidence: FireRules.minConfidence,
+            insight: photoNotes[at],
+            photoIndex: at,
+            fromAiReview: true,
+          ),
+          ...found,
+        ];
+      }
+    }
+    final marked = copyWith(
+      overallScore: min(overallScore, level.scoreCap),
+      estimatedRepairRange: CostCopy.fireNotPriced,
+      issues: [
+        for (final i in found)
+          i.isFirePriority
+              ? i.copyWith(cost: 'TBD', waitsOnSafetyCheck: false)
+              : i.copyWith(
+                  cost: i.isFireDamageFinding ? 'TBD' : null,
+                  waitsOnSafetyCheck: !i.isFireDamageFinding,
+                ),
+      ],
+    );
+    return marked.copyWith(
+      issues: marked.issuesByPriority,
+      conditionLabel: marked._fireConditionLabel,
+    );
+  }
+
+  /// Fire mode's smaller priced items, listed under the estimate.
+  List<({String title, String range})> get fireOtherItems => [
+    if (isFireMode)
+      for (final i in issuesByPriority)
+        if (i.waitsOnSafetyCheck &&
+            !i.needsCloserPhoto &&
+            i.cost.contains(r'$'))
+          (title: i.homeownerTitle, range: CostCopy.compact(i.cost)),
+  ];
+
   /// Findings ordered for storytelling: High → Medium → Low, then confidence.
+  /// In fire mode, what the finding is comes before how severe it is.
   List<AnalysisIssue> get issuesByPriority {
     final list = [...issues];
+    final fire = isFireMode;
     list.sort((a, b) {
+      if (fire) {
+        final g = a.fireModeRank - b.fireModeRank;
+        if (g != 0) return g;
+        if (a.isFirePriority != b.isFirePriority) {
+          return a.isFirePriority ? -1 : 1;
+        }
+      }
       final s = b.severityRank - a.severityRank;
       if (s != 0) return s;
       final c = b.confidence.compareTo(a.confidence);
@@ -1745,6 +1986,10 @@ class AnalysisReport {
 
   /// Score meaning in plain language (overall condition chapter).
   String get scoreMeaning {
+    final fire = fireLevel;
+    if (fire != FireLevel.none) {
+      return '${fire == FireLevel.burnThrough ? 'Major fire' : 'Fire'} damage shows in these photos. Have a fire restoration contractor or structural engineer assess the house before planning other repairs.';
+    }
     final s = overallScore;
     final engine = usedAiReview
         ? 'AI photo review ($aiReviewProvider)'
@@ -1756,14 +2001,6 @@ class AnalysisReport {
         : photoCount <= 3
         ? '$photoCount-photo coverage (partial elevations)'
         : '$photoCount-photo multi-angle coverage';
-    if (issues.any(
-      (i) =>
-          i.isFireDamageFinding &&
-          i.severity == 'High' &&
-          !i.needsCloserPhoto,
-    )) {
-      return 'Major fire damage shows in these photos ($engine, $coverage). Have a fire restoration contractor or structural engineer assess the house before planning other repairs.';
-    }
     if (s >= 92) {
       return 'This $engine pass scores in the strong range with $coverage. Visible systems look serviceable from the angles provided — still not a licensed inspection.';
     }
@@ -1781,6 +2018,20 @@ class AnalysisReport {
 
   /// Chapter 1 — overall condition narrative.
   String get conditionStory {
+    if (isFireMode) {
+      // The safety line opens the story. The AI model is named once, above
+      // the findings, and the single-photo note is given once, here.
+      final names = issuesByPriority.take(3).map((i) => i.storyTitle).toList();
+      final led = names.isEmpty
+          ? ''
+          : ' We flagged ${issues.length} finding${issues.length == 1 ? '' : 's'}, led by ${names.length == 1 ? names.first : '${names.take(names.length - 1).join(', ')} and ${names.last}'}.';
+      final basis = photoCount == 1
+          ? ' Based on a single photo, so other sides of the house are not covered.'
+          : photoCount > 1
+          ? ' Based on $photoCount photos.'
+          : '';
+      return '${FireRules.bannerTitle} $conditionLabel$basis $scoreMeaning$led';
+    }
     final base = conditionLabel.trim().isEmpty
         ? 'Exterior photo screening completed.'
         : conditionLabel.trim();
@@ -1897,6 +2148,7 @@ class AnalysisReport {
 
   /// Short condition line under the score (no engine jargon).
   String get calmConditionLine {
+    if (isFireMode) return _fireConditionLabel;
     final lower = conditionLabel.toLowerCase();
     if (lower.contains('insufficient exterior')) {
       return 'Need clearer exterior photos';
@@ -1923,11 +2175,7 @@ class AnalysisReport {
   }
 
   /// Findings due today that are clear enough to act on.
-  int get actNowCount => issues
-      .where(
-        (i) => i.timeframe == FindingTimeframe.today && !i.needsCloserPhoto,
-      )
-      .length;
+  int get actNowCount => issues.where((i) => i.isActNow).length;
 
   /// Compact "what matters" line under the score — not a second findings list.
   String get monitorContextLine {
@@ -1949,11 +2197,7 @@ class AnalysisReport {
   String get heroVerdict {
     final ordered = issuesByPriority;
     if (ordered.isEmpty) return 'Nothing stood out in these photos.';
-    final now = ordered
-        .where(
-          (i) => i.timeframe == FindingTimeframe.today && !i.needsCloserPhoto,
-        )
-        .toList();
+    final now = ordered.where((i) => i.isActNow).toList();
     final names = [
       for (final i in now.isNotEmpty ? now : ordered) i.homeownerTitle,
     ];
@@ -1963,7 +2207,13 @@ class AnalysisReport {
       2 => '${names[0]} and ${names[1]}',
       _ => '${names[0]}, ${names[1]} and $more more',
     };
-    if (now.isNotEmpty) return 'Act now: $joined.';
+    if (now.isNotEmpty) {
+      final waiting = ordered.where((i) => i.waitsOnSafetyCheck).length;
+      return waiting == 0
+          ? 'Act now: $joined.'
+          : 'Act now: $joined. $waiting other item${waiting == 1 ? '' : 's'} '
+                'can wait for the safety check.';
+    }
     if (highCount + mediumCount == 0) return 'Minor notes only: $joined.';
     return 'Worth planning: $joined.';
   }
@@ -1996,6 +2246,10 @@ class AnalysisReport {
     final closerBit = top.needsCloserPhoto
         ? ' Treat as a screening note until a closer photo is available.'
         : '';
+    if (isFireMode) {
+      return 'Highest priority: ${top.storyTitle} at ${top.location} ($confBit$photoBit). '
+          'Get the house checked for safety before any other repair.';
+    }
     if (top.severity == 'High') {
       return 'Highest priority: ${top.storyTitle} at ${top.location} ($confBit$photoBit). '
           'Start here — high-severity items protect the rest of the home when fixed first.'
@@ -2021,6 +2275,16 @@ class AnalysisReport {
           : 'Recommendations: keep seasonal maintenance (gutters, seals, paint touch-ups) and re-scan after storms or if something new appears.';
     }
     final ranked = issuesByPriority;
+    if (isFireMode) {
+      final waiting = [
+        for (final i in ranked)
+          if (i.waitsOnSafetyCheck)
+            '${i.homeownerTitle}: ${i.afterSafetyCheckAdvice}',
+      ];
+      return 'Recommendations: Take photos from a safe distance and call your '
+          'insurance company, then get a fire restoration estimate.'
+          '${waiting.isEmpty ? '' : ' ${waiting.join(' ')}'}';
+    }
     final buf = StringBuffer('Recommendations: ');
     // Concrete, finding-specific next steps for the top 1–2 items.
     // Always name the finding so paint does not read as gutter advice.
@@ -2069,6 +2333,11 @@ class AnalysisReport {
 
   /// Chapter 4 — impact (risk + planning cost).
   String get impactStory {
+    if (isFireMode) {
+      final other = fireOtherItems;
+      return 'Impact: Fire can weaken framing in ways a photo can’t show, and rain through open areas adds water damage. ${CostCopy.fireNotPriced}'
+          '${other.isEmpty ? '' : ' Other items: ${other.map((o) => '${o.title}, ${o.range}').join('; ')}. ${CostCopy.fireOtherItemsNote}'}';
+    }
     final range = estimatedRepairRange.trim().isEmpty
         ? 'TBD'
         : estimatedRepairRange.trim();
@@ -2165,7 +2434,8 @@ class AnalysisReport {
         for (final n in (json['photoNotes'] as List<dynamic>? ?? const []))
           if (n is String) n,
       ],
-    );
+      // Reports saved before the fire rules get them when reopened.
+    ).withFireRules();
   }
 
   Map<String, dynamic> toJson() => {

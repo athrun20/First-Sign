@@ -22,6 +22,10 @@ String latestInsightLine(AnalysisReport report) {
     return 'Latest scan needs clearer exterior photos.';
   }
 
+  if (report.isFireMode) {
+    return 'Fire damage found. Stay out until a pro says the house is safe.';
+  }
+
   final top = report.topPriorityIssue;
   if (top == null) {
     return 'No high-priority issues from the latest scan.';
@@ -50,6 +54,11 @@ String firstSignAiCompanionNote(AnalysisReport report) {
   if (lower.contains('insufficient exterior')) {
     return 'Capture clearer wall, roof, and foundation angles in good light, '
         'then re-scan for a real condition picture.';
+  }
+
+  if (report.isFireMode) {
+    return 'Call your insurance company before cleanup or repairs. Open the '
+        'report for the safety steps and a fire restoration estimate.';
   }
 
   if (report.issues.isEmpty) {
@@ -94,6 +103,7 @@ String homeReassuranceLine(AnalysisReport report) {
   if (lower.contains('insufficient exterior')) {
     return 'Need clearer exterior photos';
   }
+  if (report.isFireMode) return report.fireLevel.label;
   if (report.highCount > 0) return 'Worth a closer look soon';
   if (report.mediumCount > 0) return 'A few items to plan';
   final s = report.overallScore;

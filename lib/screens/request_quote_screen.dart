@@ -9,6 +9,7 @@ import '../legal/cost_copy.dart';
 import '../legal/privacy_copy.dart';
 import '../models/analysis_models.dart';
 import '../models/capture_models.dart';
+import '../models/fire_rules.dart';
 import '../models/lead_models.dart';
 import '../models/saved_report.dart';
 import '../services/image_codec_util.dart';
@@ -70,6 +71,36 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
   bool _submitting = false;
   String? _submitError;
 
+  // Fire quotes only.
+  final _fireDate = TextEditingController();
+  String? _claimOpen;
+  String? _adjusterAssigned;
+  String? _occupied;
+
+  FireLeadAnswers? get _fireAnswers => report.isFireMode
+      ? FireLeadAnswers(
+          fireDate: _fireDate.text,
+          claimOpen: _claimOpen ?? '',
+          adjusterAssigned: _adjusterAssigned ?? '',
+          occupied: _occupied ?? '',
+        )
+      : null;
+
+  Future<void> _pickFireDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime.tryParse(_fireDate.text) ?? now,
+      firstDate: DateTime(now.year - 5),
+      lastDate: now,
+      helpText: 'Date of the fire',
+    );
+    if (picked == null || !mounted) return;
+    setState(
+      () => _fireDate.text = picked.toIso8601String().substring(0, 10),
+    );
+  }
+
   /// Built on first submit attempt so retries reuse the same lead id.
   QuoteLead? _pendingLead;
 
@@ -98,6 +129,7 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
     _email.dispose();
     _address.dispose();
     _notes.dispose();
+    _fireDate.dispose();
     _quoteSubmit.dispose();
     super.dispose();
   }
@@ -140,6 +172,7 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
         address: _address.text.trim(),
         preferredContact: _window,
         homeownerNotes: _notes.text.trim(),
+        fireAnswers: _fireAnswers,
       );
       _pendingLead = updated;
       return updated;
@@ -155,6 +188,7 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
       report: report,
       savedReportId: widget.savedReportId,
       photos: photos,
+      fireAnswers: _fireAnswers,
     );
     _pendingLead = lead;
     return lead;
@@ -291,7 +325,7 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
         scrolledUnderElevation: 0,
         foregroundColor: AppLux.charcoal,
         title: Text(
-          'Request a quote',
+          report.isFireMode ? FireRules.quoteAction : 'Request a quote',
           style: GoogleFonts.inter(
             fontWeight: FontWeight.w600,
             fontSize: AppLux.titleMd,
@@ -379,9 +413,14 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
                       ),
                       child: Text(
                         _quoteSubmit.usesLeadRouter
-                            ? 'We’ll send your request to a local contractor '
-                                  'who covers your area and the work your '
-                                  'report found. A copy stays on this device.'
+                            ? report.isFireMode
+                                  ? 'We’ll send your request to one local fire '
+                                        'and water restoration contractor who '
+                                        'covers your area. A copy stays on '
+                                        'this device.'
+                                  : 'We’ll send your request to a local contractor '
+                                        'who covers your area and the work your '
+                                        'report found. A copy stays on this device.'
                             : 'Email is on. Your request will notify the First Sign team '
                                   '(${QuoteSubmitConfig.destinationEmail}) and save a local lead.',
                         style: GoogleFonts.inter(
@@ -395,6 +434,10 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
                   ],
                   const SizedBox(height: 24),
                   _ReportSummaryCard(report: r),
+                  if (report.isFireMode) ...[
+                    const SizedBox(height: 28),
+                    ..._fireQuestions(),
+                  ],
                   const SizedBox(height: 28),
                   AppLux.sectionHeader('Your details'),
                   const SizedBox(height: 8),
@@ -520,9 +563,12 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
                   ),
                   const SizedBox(height: 18),
                   Text(
-                    _quoteSubmit.usesLeadRouter
-                        ? PrivacyCopy.quoteFootnoteLeadRouter
-                        : PrivacyCopy.quoteFootnote,
+                    [
+                      _quoteSubmit.usesLeadRouter
+                          ? PrivacyCopy.quoteFootnoteLeadRouter
+                          : PrivacyCopy.quoteFootnote,
+                      if (report.isFireMode) PrivacyCopy.quoteFootnoteFire,
+                    ].join(' '),
                     style: GoogleFonts.inter(
                       fontSize: 13,
                       height: 1.5,
@@ -598,6 +644,104 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
       ),
     );
   }
+
+  List<Widget> _fireQuestions() {
+    Widget choice(
+      String label,
+      String keyName,
+      String? value,
+      ValueChanged<String?> onChanged,
+    ) => Padding(
+      padding: const EdgeInsets.only(top: 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: _questionStyle),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            key: Key(keyName),
+            initialValue: value,
+            dropdownColor: AppLux.surface,
+            hint: Text('Choose one', style: GoogleFonts.inter()),
+            decoration: _decoration(icon: Icons.help_outline_rounded),
+            style: GoogleFonts.inter(
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
+              color: AppLux.charcoal,
+            ),
+            items: [
+              for (final c in FireLeadAnswers.choices)
+                DropdownMenuItem(
+                  value: c,
+                  child: Text(c, style: GoogleFonts.inter()),
+                ),
+            ],
+            onChanged: onChanged,
+            validator: (v) => v == null ? 'Please choose one' : null,
+          ),
+        ],
+      ),
+    );
+
+    return [
+      AppLux.sectionHeader('About the fire'),
+      const SizedBox(height: 12),
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: AppLux.goldNote(radius: AppLux.radiusXl),
+        child: Text(
+          FireRules.insuranceLine,
+          style: GoogleFonts.inter(
+            fontSize: 13,
+            height: 1.45,
+            color: AppLux.disclaimerInk,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      const SizedBox(height: 18),
+      Text('When was the fire?', style: _questionStyle),
+      const SizedBox(height: 10),
+      TextFormField(
+        key: const Key('fire-date'),
+        controller: _fireDate,
+        readOnly: true,
+        onTap: _pickFireDate,
+        decoration: _decoration(
+          icon: Icons.event_rounded,
+          hint: 'Choose the date',
+        ),
+        validator: (v) =>
+            (v ?? '').isEmpty ? 'Choose the date of the fire' : null,
+      ),
+      choice(
+        'Is an insurance claim open?',
+        'fire-claim',
+        _claimOpen,
+        (v) => setState(() => _claimOpen = v),
+      ),
+      choice(
+        'Is an adjuster assigned?',
+        'fire-adjuster',
+        _adjusterAssigned,
+        (v) => setState(() => _adjusterAssigned = v),
+      ),
+      choice(
+        'Is anyone living there now?',
+        'fire-occupied',
+        _occupied,
+        (v) => setState(() => _occupied = v),
+      ),
+    ];
+  }
+
+  TextStyle get _questionStyle => GoogleFonts.inter(
+    fontSize: 14.5,
+    fontWeight: FontWeight.w600,
+    color: AppLux.charcoal,
+    letterSpacing: -0.15,
+  );
 
   /// Tall fields, hairline borders, soft teal focus.
   InputDecoration _decoration({required IconData icon, String? hint}) {
@@ -1098,7 +1242,7 @@ class _ReportSummaryCard extends StatelessWidget {
                             accent: const Color(0xFFB91C1C),
                           ),
                         _chip(
-                          CostCopy.labeled(report.estimatedRepairRange),
+                          CostCopy.chip(report.estimatedRepairRange),
                           Icons.attach_money_rounded,
                         ),
                       ],

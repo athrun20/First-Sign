@@ -74,7 +74,10 @@ void main() {
       'shows_home_exterior': true,
       'findings': [_fire],
     });
-    expect(report.conditionLabel, 'Poor — Major fire damage (screening)');
+    expect(
+      report.conditionLabel,
+      'Unsafe: major fire damage to the roof and upper floor.',
+    );
     final story = report.conditionStory;
     expect(
       RegExp('fire restoration contractor').allMatches(story).length,

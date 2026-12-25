@@ -1165,6 +1165,8 @@ String _tradeLabel(String trade) {
       return 'Windows';
     case ContractorTrade.fascia:
       return 'Fascia / trim';
+    case ContractorTrade.restoration:
+      return 'Fire & water restoration';
     case ContractorTrade.general:
       return 'General';
     default:

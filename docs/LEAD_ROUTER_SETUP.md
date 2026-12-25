@@ -68,9 +68,15 @@ notepad contractors.json
 
 `contractors.json` is gitignored. Each contractor needs a name or company,
 an email and at least one trade (`roofing`, `siding`, `gutters`,
-`foundation`, `paint`, `windows`, `fascia`, `general`). An empty
+`foundation`, `paint`, `windows`, `fascia`, `restoration`, `general`). An empty
 `serviceAreas` list means they take leads anywhere. Set `isActive` to
 `false` to pause someone. Uploading replaces the whole list.
+
+**Fire leads** go only to a contractor with the `restoration` trade (fire and
+water restoration), never to roofers or `general`, and always to one
+contractor. With no `restoration` contractor for the area, you get the lead
+yourself. The price ($300, or $175 for a contractor with
+`"foundingPilot": true`) is in your copy of the email and in the lead record.
 
 ## 4. Point the app at it
 

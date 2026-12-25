@@ -363,9 +363,25 @@ class QuoteSubmitService {
       'findings_count': report.issues.length,
       'photo_count': lead.photoCount,
       'trades': trades,
+      ..._fireFields(lead, report),
       'app': 'First Sign',
       '_gotcha': '',
     };
+  }
+
+  /// Tags a fire lead and carries the homeowner's answers. Empty otherwise.
+  static Map<String, dynamic> _fireFields(
+    QuoteLead lead,
+    AnalysisReport report,
+  ) => report.isFireMode
+      ? {'lead_type': 'fire', ...?lead.fireAnswers?.toJson()}
+      : const {};
+
+  static String _fireBlock(QuoteLead lead, AnalysisReport report) {
+    if (!report.isFireMode) return '';
+    final lines = lead.fireAnswers?.lines ?? const <String>[];
+    return 'FIRE LEAD (one contractor only)\n'
+        '${lines.isEmpty ? '' : '${lines.join('\n')}\n'}\n';
   }
 
   /// Best-effort homeowner confirmation. Never throws.
@@ -451,6 +467,8 @@ class QuoteSubmitService {
       var skipped = 0;
 
       for (final match in matches) {
+        // Fire leads are exclusive: one contractor, never shared.
+        if (report.isFireMode && notified >= 1) break;
         final c = match.contractor;
         final email = c.email.trim();
         if (email.isEmpty || !email.contains('@')) {
@@ -535,12 +553,13 @@ class QuoteSubmitService {
       'photo_count': lead.photoCount,
       'lead_id': lead.id,
       'submission_type': 'contractor_quote',
+      ..._fireFields(lead, report),
       'app': 'First Sign',
       'team_inbox': QuoteSubmitConfig.destinationEmail,
       // Formspree helpers
       '_replyto': lead.email,
       '_subject':
-          'First Sign quote request · score ${report.overallScore} · ${lead.address}',
+          '${report.isFireMode ? 'FIRE LEAD · ' : ''}First Sign quote request · score ${report.overallScore} · ${lead.address}',
       // Honeypot — leave empty (spam bots often fill it).
       '_gotcha': '',
       'message': _composeTeamMessage(
@@ -640,6 +659,7 @@ class QuoteSubmitService {
       'area_specific_match': match.areaSpecificMatch,
       'area_fallback': match.areaFallback,
       'submission_type': 'invitee_lead_notify',
+      ..._fireFields(lead, report),
       'app': 'First Sign',
       'screening_note':
           'Screening lead from First Sign — not a licensed inspection.',
@@ -648,7 +668,7 @@ class QuoteSubmitService {
       '_cc': c.email.trim(),
       '_replyto': lead.email,
       '_subject':
-          'First Sign screening lead · score ${report.overallScore} · ${lead.address}',
+          '${report.isFireMode ? 'FIRE LEAD · ' : ''}First Sign screening lead · score ${report.overallScore} · ${lead.address}',
       '_gotcha': '',
       'message': body,
     };
@@ -738,7 +758,7 @@ ${CostCopy.inlineNote}
 Photos on homeowner device: ${lead.photoCount}
 Findings flagged: ${report.issues.length}
 
-TOP FINDINGS
+${_fireBlock(lead, report)}TOP FINDINGS
 $findings
 
 HOMEOWNER NOTES
@@ -782,7 +802,7 @@ ${CostCopy.inlineNote}
 Photos: ${lead.photoCount}
 Findings: ${report.issues.length}
 
-TOP FINDINGS
+${_fireBlock(lead, report)}TOP FINDINGS
 $findings
 
 HOMEOWNER NOTES

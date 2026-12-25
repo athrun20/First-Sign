@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pillar_ai/legal/cost_copy.dart';
 import 'package:pillar_ai/models/analysis_models.dart';
 import 'package:pillar_ai/services/ai_photo_review_service.dart';
 
@@ -88,22 +89,19 @@ void main() {
   });
 
   group('planning range', () {
-    test('names an unpriced urgent finding instead of leaving it out', () {
+    test('a fire report never shows a total that leaves the fire out', () {
       final report = AiPhotoReviewService.buildReport(
         [_window, _fire, _tileWear],
         6,
         'test',
       );
-      expect(
-        report.estimatedRepairRange,
-        r'$800 – $3,500 plus fire damage, not priced from photos',
-      );
+      expect(report.estimatedRepairRange, CostCopy.fireNotPriced);
     });
 
     test('says so when nothing urgent has a price', () {
       final report = AiPhotoReviewService.buildReport([_fire], 6, 'test');
       expect(report.estimatedRepairRange, startsWith('Not priced from photos'));
-      expect(report.estimatedRepairRange, contains('fire damage'));
+      expect(report.estimatedRepairRange, CostCopy.fireNotPriced);
     });
 
     test('a fully priced report is unchanged', () {

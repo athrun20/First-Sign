@@ -398,3 +398,68 @@ test("service areas match whole words and ZIP codes", () => {
   assert.equal(serviceAreaOverlapsAddress(["30301"], "Atlanta GA 303011"), false);
   assert.equal(serviceAreaOverlapsAddress(["North Austin"], "North Main St, Dallas"), false);
 });
+
+const restorer = (id, extra = {}) => ({
+  id,
+  name: id,
+  trades: ["restoration"],
+  serviceAreas: ["Totowa"],
+  email: `${id}@restore.test`,
+  isActive: true,
+  ...extra,
+});
+const fireBody = {
+  ...leadBody,
+  lead_id: "lead_fire",
+  property_address: "1 Main St, Totowa, NJ 07512",
+  trades: ["roofing"],
+  lead_type: "fire",
+  fire_date: "2020-01-01",
+  insurance_claim_open: "Yes",
+  adjuster_assigned: "No",
+  occupied: "No",
+};
+
+test("a fire lead goes to one restoration contractor, even if two may share", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env({ MAX_CONTRACTORS_PER_LEAD: "3" });
+    const { contractors } = parseContractors([
+      { ...roofer, serviceAreas: [] },
+      { ...nationalRoofer, trades: ["general"] },
+      restorer("a-pilot", { foundingPilot: true }),
+      restorer("b"),
+    ]);
+    await e.LEADS.put("contractors", JSON.stringify(contractors));
+    const data = await (await worker.fetch(post(fireBody), e)).json();
+    assert.equal(data.contractors_notified, 1);
+    assert.equal(mail.sent[0].to[0], "a-pilot@restore.test");
+    assert.match(mail.sent[0].subject, /FIRE lead/);
+    assert.match(mail.sent[0].text, /Insurance claim open: Yes/);
+    assert.doesNotMatch(mail.sent[0].text, /Price:/);
+    const owner = mail.sent[1].text;
+    assert.match(owner, /Price: \$175/);
+    assert.match(owner, /Over 30 days/);
+    assert.match(owner, /home improvement contractor registration/);
+    const [, saved] = [...e.LEADS.store.entries()].find(([k]) => k.startsWith("lead:"));
+    assert.equal(JSON.parse(saved).lead_type, "fire");
+    assert.equal(JSON.parse(saved).price_usd, 175);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("a fire lead with no restoration contractor goes to nobody but the owner", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env();
+    const data = await (
+      await worker.fetch(post({ ...fireBody, property_address: leadBody.property_address }), e)
+    ).json();
+    assert.equal(data.contractors_notified, 0);
+    assert.equal(mail.sent[0].to[0], "owner@firstsign.test");
+    assert.match(mail.sent[0].subject, /^FIRE · Lead with no contractor yet/);
+  } finally {
+    mail.restore();
+  }
+});

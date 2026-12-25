@@ -14,6 +14,9 @@ abstract final class ContractorTrade {
   static const paint = 'paint';
   static const windows = 'windows';
   static const fascia = 'fascia';
+
+  /// Fire and water restoration.
+  static const restoration = 'restoration';
   static const general = 'general';
 
   /// Known invite tags (order is display-friendly, not ranking).
@@ -25,6 +28,7 @@ abstract final class ContractorTrade {
     paint,
     windows,
     fascia,
+    restoration,
     general,
   ];
 
@@ -32,6 +36,14 @@ abstract final class ContractorTrade {
   static String normalize(String raw) {
     final t = raw.trim().toLowerCase();
     if (t.isEmpty) return t;
+    // Before the rest, so "fire and water restoration" is not misread.
+    if (t == restoration ||
+        RegExp(
+          r'\bfire\b|(?:water|damage|disaster) restoration|'
+          'restoration contractor|water damage',
+        ).hasMatch(t)) {
+      return restoration;
+    }
     if (t == roofing ||
         t.contains('roof') ||
         t.contains('shingle') ||
