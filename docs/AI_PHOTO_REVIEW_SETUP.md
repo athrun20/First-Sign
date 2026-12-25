@@ -20,7 +20,7 @@ A good path: start on the Gemini free tier while you test and have a handful of 
 
 1. Sign in at Google AI Studio, https://aistudio.google.com, with a Google account. You must be 18 or older.
 2. Choose **Get API key**, then **Create API key**. It starts with `AIza`.
-3. You don't need to add billing to use the free tier. Your daily limit is shown in AI Studio under rate limits. Google doesn't publish a fixed number; other developers report around 1,500 requests a day for Flash models. Each scan is one request.
+3. You don't need to add billing to use the free tier. Your daily limit is shown in AI Studio under rate limits. Google doesn't publish a fixed number; other developers report around 1,500 requests a day for Flash models. Each scan is one request, or two when it finds fire or, on a multi-photo scan, serious damage.
 
 ### What the free tier means for your customers
 
@@ -64,7 +64,7 @@ If both keys are set, Claude is used unless you set `"AI_PHOTO_REVIEW_PROVIDER":
 
 A key built into an app can be pulled out of the installed app by anyone who downloads it, and they could then use up your free quota or spend money on your account. Before you release the app, put the key on a small server you control and point the app at it instead.
 
-This repo includes one: `server/gemini-review-worker.js`, for Cloudflare Workers. Cloudflare's free plan allows 100,000 requests a day, and each scan is one request. Everything below happens in a web browser; no command line is needed.
+This repo includes one: `server/gemini-review-worker.js`, for Cloudflare Workers. Cloudflare's free plan allows 100,000 requests a day, and each scan is one or two requests. Everything below happens in a web browser; no command line is needed.
 
 ### Set up the Gemini review server
 

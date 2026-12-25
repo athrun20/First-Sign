@@ -723,11 +723,16 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
 
   List<AnalysisIssue> get _orderedIssues => _report.issuesByPriority;
 
-  List<AnalysisIssue> get _visibleIssues {
-    final all = _orderedIssues;
-    if (_selectedZone == TwinZone.none) return all;
-    return all.where((i) => i.twinZone == _selectedZone).toList();
-  }
+  /// Whether picking a house area narrows the findings list. Never in fire
+  /// mode: tapping the fire finding would hide the hazards listed after it.
+  bool get _listFiltered =>
+      _selectedZone != TwinZone.none && !_report.isFireMode;
+
+  List<AnalysisIssue> get _zoneIssues =>
+      _orderedIssues.where((i) => i.twinZone == _selectedZone).toList();
+
+  List<AnalysisIssue> get _visibleIssues =>
+      _listFiltered ? _zoneIssues : _orderedIssues;
 
   void _onTwinZoneSelected(TwinZone zone) {
     final next = _selectedZone == zone ? TwinZone.none : zone;
@@ -987,9 +992,9 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                   child: _reveal(
                     _headerFade,
                     _sectionLabel(
-                      _selectedZone == TwinZone.none
-                          ? 'What matters'
-                          : _zoneLabel(_selectedZone),
+                      _listFiltered
+                          ? _zoneLabel(_selectedZone)
+                          : 'What matters',
                       allIssues.isEmpty ? 'None' : '${issues.length}',
                     ),
                   ),
@@ -1000,9 +1005,9 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                   Text(
                     allIssues.isEmpty
                         ? 'Nothing elevated from this screening pass.'
-                        : _selectedZone == TwinZone.none
-                        ? 'Each observation, with the photo evidence behind it.'
-                        : 'Findings on the ${_zoneLabel(_selectedZone).toLowerCase()}.',
+                        : _listFiltered
+                        ? 'Findings on the ${_zoneLabel(_selectedZone).toLowerCase()}.'
+                        : 'Each observation, with the photo evidence behind it.',
                     style: GoogleFonts.inter(
                       fontSize: 13.5,
                       height: 1.4,
@@ -1196,7 +1201,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
     ];
     final zoneFindings = _selectedZone == TwinZone.none
         ? const <AnalysisIssue>[]
-        : _visibleIssues;
+        : _zoneIssues;
 
     return Container(
       width: double.infinity,

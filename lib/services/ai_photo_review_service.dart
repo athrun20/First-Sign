@@ -365,11 +365,13 @@ class AiPhotoReviewService {
     }
   }
 
-  /// Ask for a second look only on multi-photo scans that found something
-  /// serious, which is when smaller damage was missed in testing. A clean
-  /// home or a single photo gets one request, as before.
+  /// Ask for a second look on multi-photo scans that found something
+  /// serious, which is when smaller damage was missed in testing, and on any
+  /// scan with fire, where one photo often shows other damage too. A clean
+  /// home or a single photo without fire gets one request.
   static bool wantsSecondLook(AnalysisReport first, int photoCount) =>
-      photoCount >= 2 && first.issues.any((i) => i.severity == 'High');
+      first.isFireMode ||
+      (photoCount >= 2 && first.issues.any((i) => i.severity == 'High'));
 
   static const secondLookInstruction =
       'Look at the photos again, one at a time, before you finish. A large '

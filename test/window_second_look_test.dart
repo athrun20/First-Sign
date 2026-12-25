@@ -160,14 +160,36 @@ void main() {
     expect(report.issues, isEmpty);
   });
 
-  test('no second look on a one-photo scan', () async {
+  test('no second look on a one-photo scan without fire', () async {
     var calls = 0;
     final client = MockClient((_) async {
       calls++;
-      return _answer([_finding(_fire, 'High', 1)], ['fire']);
+      return _answer([_finding(_window, 'High', 1)], ['broken window']);
     });
     await _service(client).review([_jpeg], [_photos.first]);
     expect(calls, 1);
+  });
+
+  // The Dec 24 Totowa scan is one photo of a burned house.
+  test('one photo with fire gets a second look for other damage', () async {
+    const siding = 'Cracked / Damaged Siding';
+    var calls = 0;
+    final client = MockClient((_) async {
+      calls++;
+      return calls == 1
+          ? _answer(
+              [_finding(_fire, 'High', 1), _finding(_window, 'High', 1)],
+              ['fire'],
+            )
+          : _answer(
+              [_finding(_fire, 'High', 1), _finding(siding, 'High', 1)],
+              ['fire, hanging siding'],
+            );
+    });
+    final report = await _service(client).review([_jpeg], [_photos.first]);
+    expect(calls, 2);
+    expect(report.isFireMode, isTrue);
+    expect(report.issues.map((i) => i.title), [_fire, _window, siding]);
   });
 
   test('the prompt asks for windows to be checked in every photo', () {

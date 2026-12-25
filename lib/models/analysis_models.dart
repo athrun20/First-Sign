@@ -903,7 +903,9 @@ class AnalysisIssue {
         (t.contains('broken') || t.contains('damaged'))) {
       return 'Board up the window $once';
     }
-    if (isTornSidingFinding) return 'Have loose siding removed $once';
+    if (isTornSidingFinding || (fireModeRank == 2 && t.contains('siding'))) {
+      return 'Have loose siding removed $once';
+    }
     if (t.contains('roof') || t.contains('shingle')) {
       return 'Have open roof areas covered $once';
     }
@@ -1993,11 +1995,15 @@ class AnalysisReport {
   AnalysisIssue? get topPriorityIssue =>
       issuesByPriority.isEmpty ? null : issuesByPriority.first;
 
+  static const _fireAssessLine =
+      'Have a fire restoration contractor or structural engineer assess the '
+      'house before planning other repairs.';
+
   /// Score meaning in plain language (overall condition chapter).
   String get scoreMeaning {
     final fire = fireLevel;
     if (fire != FireLevel.none) {
-      return '${fire == FireLevel.burnThrough ? 'Major fire' : 'Fire'} damage shows in these photos. Have a fire restoration contractor or structural engineer assess the house before planning other repairs.';
+      return '${fire == FireLevel.burnThrough ? 'Major fire' : 'Fire'} damage shows in these photos. $_fireAssessLine';
     }
     final s = overallScore;
     final engine = usedAiReview
@@ -2039,7 +2045,8 @@ class AnalysisReport {
           : photoCount > 1
           ? ' Based on $photoCount photos.'
           : '';
-      return '${FireRules.bannerTitle} $conditionLabel$basis $scoreMeaning$led';
+      // The condition line already says how bad the fire damage is.
+      return '${FireRules.bannerTitle} $conditionLabel$basis $_fireAssessLine$led';
     }
     final base = conditionLabel.trim().isEmpty
         ? 'Exterior photo screening completed.'

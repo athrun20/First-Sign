@@ -579,6 +579,76 @@ void main() {
     });
   });
 
+  group('other findings stay in fire mode', () {
+    // What the Totowa photo gave before the fire rules.
+    AnalysisReport three() => scan([
+      window,
+      finding(
+        'Cracked / Damaged Siding',
+        'Side wall below the upper floor',
+        'Siding is cracked and hanging off the wall.',
+        confidence: 92,
+      ),
+      finding(
+        'Fire / Smoke Damage',
+        'Roof and upper floor',
+        'The roof is burned through and the upper floor is open to the sky.',
+      ),
+    ]);
+
+    test('ranked after fire, waiting on the safety check', () {
+      final r = AnalysisReport.fromJson(three().toJson());
+      expect(r.issuesByPriority.map((i) => i.title), [
+        'Fire / Smoke Damage',
+        'Broken / Damaged Window Glass',
+        'Cracked / Damaged Siding',
+      ]);
+      expect(r.issuesByPriority.map((i) => i.companionNextStep).skip(1), [
+        'Board up the window once a pro says the house is safe to approach.',
+        'Have loose siding removed once a pro says the house is safe to '
+            'approach.',
+      ]);
+    });
+
+    testWidgets('tapping a finding or a house area hides nothing', (
+      tester,
+    ) async {
+      final cards = [
+        for (final i in three().issuesByPriority)
+          find.text(i.companionNextStep),
+      ];
+      void expectAll() {
+        for (final c in cards) {
+          expect(c, findsOneWidget);
+        }
+        expect(find.text('What matters'), findsOneWidget);
+      }
+
+      await pumpReport(tester, three());
+      expectAll();
+
+      await tester.tap(find.widgetWithText(InkWell, 'Roof').first);
+      await tester.pump(const Duration(seconds: 1));
+      expectAll();
+      await tester.tap(find.widgetWithText(InkWell, 'Roof').first);
+      await tester.pump(const Duration(seconds: 1));
+
+      // The fire card opens its evidence sheet; close it again.
+      await tester.tap(cards.first);
+      await tester.pump(const Duration(seconds: 1));
+      tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expectAll();
+    });
+
+    test('the Full story says "major fire damage" once', () {
+      final story = three().conditionStory.toLowerCase();
+      expect('major fire'.allMatches(story), hasLength(1));
+      expect(story, contains('have a fire restoration contractor'));
+    });
+  });
+
   group('when the AI review did not run', () {
     AnalysisReport from(String source) => AnalysisReport(
       overallScore: 90,
