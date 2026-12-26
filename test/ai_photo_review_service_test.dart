@@ -331,8 +331,8 @@ void main() {
       ai.checkedByLine,
       'Checked by Gemini AI photo review · gemini-3.6-flash',
     );
-    expect(ai.conditionStory, isNot(contains('on-device')));
-    expect(ai.conditionStory, contains('AI photo review (Gemini)'));
+    expect(ai.conditionStory, isNot(contains('on this device')));
+    expect(ai.conditionStory, contains('checked by Gemini'));
 
     final local = AiPhotoReviewService.buildReport(
       const [],
@@ -341,7 +341,7 @@ void main() {
     );
     expect(local.usedAiReview, isFalse);
     expect(local.checkedByLine, isEmpty);
-    expect(local.conditionStory, contains('on-device'));
+    expect(local.conditionStory, contains('on this device'));
   });
 
   test('failure reasons read plainly and keep Google\'s message', () {

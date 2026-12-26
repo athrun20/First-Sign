@@ -381,7 +381,7 @@ void main() {
 
       expect(local.usedCloudVision, isFalse);
       expect(vision.usedCloudVision, isTrue);
-      expect(local.conditionStory.toLowerCase(), contains('quick scan'));
+      expect(local.conditionStory.toLowerCase(), contains('one photo checked on this device'));
       expect(vision.conditionStory.toLowerCase(), contains('vision'));
       expect(vision.scoreMeaning.toLowerCase(), contains('vision'));
       expect(local.scoreMeaning.toLowerCase(), contains('single-photo'));

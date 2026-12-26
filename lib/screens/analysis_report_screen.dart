@@ -69,12 +69,8 @@ abstract final class _Lux {
 /// Excellent · Good · Stable · Needs Attention from overall score.
 ///
 /// 80+ is Good so an 81 with no emergency does not read as "Fair".
-String reportHealthLabel(int score) {
-  if (score >= 92) return 'Excellent';
-  if (score >= 80) return 'Good';
-  if (score >= 68) return 'Stable';
-  return 'Needs Attention';
-}
+String reportHealthLabel(int score) =>
+    AnalysisReport.healthLabelForScore(score);
 
 Color reportHealthColor(int score) {
   if (score >= 92) return _Lux.emerald;
@@ -95,9 +91,7 @@ bool reportHasActionableHigh(AnalysisReport report) => report.issues.any(
 /// Header label: [reportHealthLabel], but never calmer than the findings.
 String reportHealthLabelFor(AnalysisReport report) => report.isFireMode
     ? report.fireLevel.label
-    : reportHasActionableHigh(report)
-    ? 'Needs Attention'
-    : reportHealthLabel(report.overallScore);
+    : report.healthLabel;
 
 /// Header colour that matches [reportHealthLabelFor].
 Color reportHealthColorFor(AnalysisReport report) =>
@@ -729,7 +723,9 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
       _selectedZone != TwinZone.none && !_report.isFireMode;
 
   List<AnalysisIssue> get _zoneIssues =>
-      _orderedIssues.where((i) => i.twinZone == _selectedZone).toList();
+      _orderedIssues
+      .where((i) => i.relatedZones.contains(_selectedZone))
+      .toList();
 
   List<AnalysisIssue> get _visibleIssues =>
       _listFiltered ? _zoneIssues : _orderedIssues;
@@ -738,13 +734,13 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
     final next = _selectedZone == zone ? TwinZone.none : zone;
     setState(() => _selectedZone = next);
     if (next == TwinZone.none) return;
-    final hasFinding = _orderedIssues.any((i) => i.twinZone == next);
+    final hasFinding = _orderedIssues.any((i) => i.relatedZones.contains(next));
     if (hasFinding) _scrollToFindings();
   }
 
   void _highlightZoneForIssue(AnalysisIssue issue) {
     if (issue.twinZone == TwinZone.none) return;
-    if (_selectedZone == issue.twinZone) return;
+    if (issue.relatedZones.contains(_selectedZone)) return;
     setState(() => _selectedZone = issue.twinZone);
   }
 
@@ -1575,6 +1571,19 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
                   ),
                 ],
               ),
+              if (first.twinZone != _selectedZone) ...[
+                const SizedBox(height: 6),
+                Text(
+                  TwinZoneCopy.relatedLine(first.twinZone, _selectedZone),
+                  key: const Key('twin-zone-related'),
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    height: 1.35,
+                    fontWeight: FontWeight.w500,
+                    color: _Lux.body,
+                  ),
+                ),
+              ],
               if (extra > 0) ...[
                 const SizedBox(height: 6),
                 Text(
@@ -1706,10 +1715,11 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
   Map<TwinZone, TwinLevel> _zoneLevels(List<AnalysisIssue> issues) {
     final out = <TwinZone, TwinLevel>{};
     for (final i in issues) {
-      final z = i.twinZone;
-      if (z == TwinZone.none) continue;
       final l = _levelFor(i);
-      if (out[z] != TwinLevel.actNow) out[z] = l;
+      for (final z in i.relatedZones) {
+        if (z == TwinZone.none) continue;
+        if (out[z] != TwinLevel.actNow) out[z] = l;
+      }
     }
     return out;
   }
@@ -1771,7 +1781,8 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen>
       location: issue.location,
     );
     final selectedHere =
-        _selectedZone != TwinZone.none && issue.twinZone == _selectedZone;
+        _selectedZone != TwinZone.none &&
+        issue.relatedZones.contains(_selectedZone);
 
     return Material(
       key: _cardKey(index),

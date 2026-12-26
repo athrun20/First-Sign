@@ -448,7 +448,7 @@ class _ReportHistoryScreenState extends State<ReportHistoryScreen> {
 enum _SysHealth { good, watch, attention }
 
 _SysHealth _systemHealth(AnalysisReport report, TwinZone zone) {
-  final issues = report.issues.where((i) => i.twinZone == zone);
+  final issues = report.issues.where((i) => i.relatedZones.contains(zone));
   if (issues.any((i) => i.severity == 'High')) return _SysHealth.attention;
   if (issues.any((i) => i.severity == 'Medium')) return _SysHealth.watch;
   if (issues.any((i) => i.severity == 'Low')) return _SysHealth.watch;

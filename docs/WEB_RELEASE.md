@@ -38,8 +38,20 @@ stops and says why if something isn't ready.
    different name.
 3. Drag in the `build\web` folder and press **Deploy site**.
 
-To update the site later, build again, open the `first-sign` project, choose
-**Create deployment** and drag in the new folder.
+### Updating the site later
+
+Build again (step 2), then upload the whole new `build\web` folder to the
+**same** project, so the address stays the same.
+
+- **Address ends in `.workers.dev`** (made with "Upload your static files"):
+  open **Workers & Pages**, open the site's Worker, and use **Create
+  deployment** (top right, or on its **Deployments** tab) to drag in the folder.
+- **Address ends in `.pages.dev`:** open the project, choose **Create
+  deployment** and drag in the folder.
+
+If a Worker shows only **Edit code** and no way to upload a folder, stop there.
+Don't edit the code. Uploading it as a new project works, but gives the site a
+new address.
 
 ## 4. Test it on a phone
 

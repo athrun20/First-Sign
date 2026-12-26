@@ -619,6 +619,15 @@ class AnalysisIssue {
     return parts.join(' ');
   }
 
+  /// Every house area this finding shows under: its own, plus the foundation
+  /// when its name mentions it. A downspout finding called "Water may be
+  /// dumping near foundation" must not leave the foundation reading as clear.
+  Set<TwinZone> get relatedZones => {
+    twinZone,
+    if ('$title $homeownerTitle'.toLowerCase().contains('foundation'))
+      TwinZone.foundation,
+  };
+
   /// Map finding → digital twin zone for filtering / markers.
   TwinZone get twinZone {
     final key = '${title.toLowerCase()} ${location.toLowerCase()}';
@@ -2031,6 +2040,23 @@ class AnalysisReport {
     return 'Multiple screening concerns are pulling the score down ($engine, $coverage). Focus on high-severity items first, then verify with a pro.';
   }
 
+  /// One word for the result, by score, but never calmer than the findings:
+  /// one High finding caps the score at 76, which still sits in "Stable".
+  String get healthLabel {
+    if (issues.any((i) => i.severity == 'High' && !i.needsCloserPhoto)) {
+      return 'Needs Attention';
+    }
+    return healthLabelForScore(overallScore);
+  }
+
+  static String healthLabelForScore(int score) => score >= 92
+      ? 'Excellent'
+      : score >= 80
+      ? 'Good'
+      : score >= 68
+      ? 'Stable'
+      : 'Needs Attention';
+
   /// Chapter 1 — overall condition narrative.
   String get conditionStory {
     if (isFireMode) {
@@ -2064,50 +2090,38 @@ class AnalysisReport {
           'Upload clear elevations of the house rather than people, indoor rooms, or unrelated objects.';
     }
 
-    final photoBit = photoCount <= 0
+    if (lower.contains('no photos to assess')) return '$base.';
+
+    // Two or three short sentences: the result, what to look at, and what it
+    // is based on. Each is said once.
+    final result = lower.startsWith('limited visibility')
+        ? 'The photos were not clear enough for a confident result.'
+        : 'Overall: $healthLabel, $overallScore out of 100.';
+
+    final names = issuesByPriority.take(3).map((i) => i.storyTitle).toList();
+    final listed = names.length < 2
+        ? names.join()
+        : '${names.take(names.length - 1).join(', ')} and ${names.last}';
+    final found = issues.isEmpty
+        ? 'We found no significant damage.'
+        : issues.length == 1
+        ? 'The one thing to look at: $listed.'
+        : issues.length <= 3
+        ? 'We found ${issues.length} things to look at: $listed.'
+        : 'We found ${issues.length} things to look at, starting with $listed.';
+
+    final checker = usedAiReview
+        ? 'checked by $aiReviewProvider'
+        : usedCloudVision
+        ? 'checked with Google Cloud Vision'
+        : 'checked on this device';
+    final basis = photoCount <= 0
         ? ''
-        : usedAiReview
-        ? (photoCount == 1
-              ? ' Based on a single photo (Quick Scan) checked by an AI model '
-                    '($aiReviewProvider) — other sides of the house are not covered, '
-                    'so treat this as a focused first look.'
-              : ' Based on $photoCount photos checked by an AI model '
-                    '($aiReviewProvider).')
         : photoCount == 1
-        ? (usedCloudVision
-              ? ' Based on a single photo with Google Cloud Vision — AI scene '
-                    'labels can strengthen this one angle, but other elevations remain uncovered (lower confidence than a multi-shot set).'
-              : ' Based on a single photo (Quick Scan) — one angle limits certainty, '
-                    'so treat findings as a focused first look rather than a full home picture.')
-        : (usedCloudVision
-              ? ' Based on $photoCount photos with Google Cloud Vision + local features — multi-angle agreement raises trust vs a single shot.'
-              : ' Based on $photoCount photos (on-device multi-feature screening) — multi-angle coverage improves confidence.');
-    if (issues.isEmpty) {
-      return photoCount == 1
-          ? '$base$photoBit $scoreMeaning No significant exterior defects were flagged from this angle.'
-          : '$base$photoBit $scoreMeaning No significant exterior defects were flagged in this screening pass.';
-    }
-
-    final lead = issuesByPriority.take(3).map((i) => i.storyTitle).toList();
-    final leadText = lead.isEmpty
-        ? 'exterior concerns'
-        : lead.length == 1
-        ? lead.first
-        : '${lead.take(lead.length - 1).join(', ')} and ${lead.last}';
-
-    final mix = <String>[];
-    if (highCount > 0) mix.add('$highCount high');
-    if (mediumCount > 0) mix.add('$mediumCount medium');
-    if (lowCount > 0) mix.add('$lowCount low');
-    final mixText = mix.isEmpty
-        ? 'findings'
-        : '${mix.join(', ')} priority finding${issues.length == 1 ? '' : 's'}';
-
-    if (photoCount == 1) {
-      return '$base$photoBit $scoreMeaning From this photo we flagged $mixText, led by $leadText. '
-          'A full multi-angle set can raise confidence across the rest of the exterior.';
-    }
-    return '$base$photoBit $scoreMeaning We flagged $mixText, led by $leadText.';
+        ? ' This is based on one photo $checker, so other sides of the house '
+              'are not covered.'
+        : ' This is based on $photoCount photos $checker.';
+    return '$result $found$basis';
   }
 
   /// True when this report came from a single-photo / Quick Scan capture.
@@ -2432,7 +2446,9 @@ class AnalysisReport {
   static const screeningBadge = PrivacyCopy.screeningBadge;
 
   /// Twin zones that currently have at least one finding.
-  Set<TwinZone> get markedTwinZones => {for (final i in issues) i.twinZone};
+  Set<TwinZone> get markedTwinZones => {
+    for (final i in issues) ...i.relatedZones,
+  };
 
   factory AnalysisReport.fromJson(Map<String, dynamic> json) {
     final rawIssues = json['issues'] as List<dynamic>? ?? const [];
