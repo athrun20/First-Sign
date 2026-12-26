@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/analysis_models.dart';
 import '../models/capture_models.dart';
+import '../models/lead_contractor.dart';
 import '../models/lead_models.dart';
 import '../models/saved_report.dart';
 import 'local_blob_store.dart';
@@ -198,6 +199,8 @@ class LeadStore extends ChangeNotifier {
       ),
       savedReportId: json['savedReportId'] as String?,
       photos: photos,
+      contractors: LeadContractor.listFrom(json['contractors']),
+      reviewToken: json['reviewToken'] as String? ?? '',
     );
   }
 
@@ -231,6 +234,7 @@ class LeadStore extends ChangeNotifier {
     'savedReportId': l.savedReportId,
     'photos': l.photos.map((p) => p.toMetaJson()).toList(),
     'storage': 'blob_v2',
+    ...l.reviewJson,
   };
 
   Future<void> _migrateLegacy(SharedPreferences prefs) async {

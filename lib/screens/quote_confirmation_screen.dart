@@ -6,6 +6,7 @@ import '../legal/privacy_copy.dart';
 import '../legal/product_copy.dart';
 import '../models/lead_models.dart';
 import '../theme/app_lux.dart';
+import '../widgets/contractor_info_card.dart';
 
 /// Homeowner-facing confirmation after a quote request is submitted.
 class QuoteConfirmationScreen extends StatelessWidget {
@@ -141,6 +142,23 @@ class QuoteConfirmationScreen extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(height: 20),
+                            for (final c in lead.contractors) ...[
+                              ContractorInfoCard(contractor: c),
+                              const SizedBox(height: 6),
+                            ],
+                            if (lead.reviewToken.isNotEmpty) ...[
+                              Text(
+                                'After the job, rate them in Profile, under '
+                                'Your quote requests.',
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.inter(
+                                  fontSize: 12.5,
+                                  height: 1.45,
+                                  color: AppLux.body,
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                            ],
                             Container(
                               width: double.infinity,
                               padding: const EdgeInsets.fromLTRB(

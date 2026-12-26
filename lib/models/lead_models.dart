@@ -1,4 +1,5 @@
 import 'analysis_models.dart';
+import 'lead_contractor.dart';
 import 'saved_report.dart';
 
 /// Pipeline statuses for contractor leads.
@@ -107,6 +108,20 @@ class QuoteLead {
   /// Answers about the fire. Null on every other lead.
   final FireLeadAnswers? fireAnswers;
 
+  /// Who got this request. Empty until the lead server says.
+  final List<LeadContractor> contractors;
+
+  /// Lets this homeowner rate [contractors]. Empty when they can't.
+  final String reviewToken;
+
+  /// Someone got this request and hasn't been rated yet.
+  bool get canReview =>
+      reviewToken.isNotEmpty && contractors.any((c) => c.myStars == null);
+
+  /// Long enough after the request that the job may be done.
+  bool reviewDue(DateTime now) =>
+      canReview && now.difference(createdAt).inDays >= 7;
+
   QuoteLead({
     required this.id,
     required this.name,
@@ -122,6 +137,8 @@ class QuoteLead {
     this.savedReportId,
     this.photos = const [],
     this.fireAnswers,
+    this.contractors = const [],
+    this.reviewToken = '',
   });
 
   factory QuoteLead.fromReport({
@@ -215,6 +232,8 @@ class QuoteLead {
           .where((p) => p.bytes.isNotEmpty)
           .toList(),
       fireAnswers: FireLeadAnswers.fromJson(json['fireAnswers']),
+      contractors: LeadContractor.listFrom(json['contractors']),
+      reviewToken: json['reviewToken'] as String? ?? '',
     );
   }
 
@@ -233,6 +252,14 @@ class QuoteLead {
     'savedReportId': savedReportId,
     'photos': photos.map((p) => p.toJson()).toList(),
     if (fireAnswers != null) 'fireAnswers': fireAnswers!.toJson(),
+    ...reviewJson,
+  };
+
+  /// The part of the saved lead that [contractors] and reviews need.
+  Map<String, dynamic> get reviewJson => {
+    if (contractors.isNotEmpty)
+      'contractors': [for (final c in contractors) c.toJson()],
+    if (reviewToken.isNotEmpty) 'reviewToken': reviewToken,
   };
 
   QuoteLead copyWith({
@@ -246,6 +273,8 @@ class QuoteLead {
     String? status,
     List<SavedPhoto>? photos,
     FireLeadAnswers? fireAnswers,
+    List<LeadContractor>? contractors,
+    String? reviewToken,
   }) {
     return QuoteLead(
       id: id,
@@ -262,6 +291,8 @@ class QuoteLead {
       savedReportId: savedReportId,
       photos: photos ?? this.photos,
       fireAnswers: fireAnswers ?? this.fireAnswers,
+      contractors: contractors ?? this.contractors,
+      reviewToken: reviewToken ?? this.reviewToken,
     );
   }
 }

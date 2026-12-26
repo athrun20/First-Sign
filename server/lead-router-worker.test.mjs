@@ -9,6 +9,7 @@ const { matchContractors, parseContractors, parseLead, serviceAreaOverlapsAddres
 // A stand-in for Cloudflare KV, kept in memory.
 function fakeKv(initial = {}) {
   const store = new Map(Object.entries(initial));
+  const meta = new Map();
   return {
     store,
     async get(key, type) {
@@ -16,8 +17,13 @@ function fakeKv(initial = {}) {
       const v = store.get(key);
       return type === "json" ? JSON.parse(v) : v;
     },
-    async put(key, value) {
+    async put(key, value, options = {}) {
       store.set(key, value);
+      meta.set(key, options.metadata);
+    },
+    async list({ prefix }) {
+      const keys = [...store.keys()].filter((k) => k.startsWith(prefix));
+      return { keys: keys.map((name) => ({ name, metadata: meta.get(name) })) };
     },
   };
 }
@@ -486,4 +492,219 @@ test("a fire lead with no restoration contractor goes to nobody but the owner", 
   } finally {
     mail.restore();
   }
+});
+
+// ── Reviews ────────────────────────────────────────────────────────────────
+
+const read = async (res) => ({ status: res.status, body: await res.json() });
+
+// Sends one lead per home, then rates whoever got it.
+async function rateFrom(e, homes, stars) {
+  const got = [];
+  for (const [i, address] of homes.entries()) {
+    const lead = await read(
+      await worker.fetch(
+        post({ ...leadBody, lead_id: `r_${stars}_${i}`, property_address: address }),
+        e,
+      ),
+    );
+    const c = lead.body.contractors[0];
+    got.push(c);
+    const res = await worker.fetch(
+      post(
+        {
+          review_token: lead.body.review_token,
+          contractor_id: c.id,
+          stars,
+          comment: "Left a mess",
+          job_done: true,
+        },
+        "/reviews",
+      ),
+      e,
+    );
+    assert.equal(res.status, 200);
+  }
+  return got;
+}
+const homes = [1, 2, 3].map((n) => `${n} Peachtree St, Atlanta, GA 30301`);
+
+test("three low reviews move a contractor behind the others", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env();
+    // Two low reviews aren't enough to act on.
+    await rateFrom(e, homes.slice(0, 2), 1);
+    const third = await rateFrom(e, homes.slice(2), 1);
+    assert.equal(third[0].id, "c-roof");
+    assert.equal(third[0].rating, 1);
+    assert.equal(third[0].review_count, 2);
+
+    mail.sent.length = 0;
+    const next = await read(
+      await worker.fetch(
+        post({ ...leadBody, lead_id: "after", property_address: "9 Elm, Atlanta 30301" }),
+        e,
+      ),
+    );
+    assert.equal(next.body.contractors[0].id, "c-nat");
+    assert.equal(next.body.contractors[0].review_count, 0);
+    const owner = mail.sent.find((m) => m.to[0] === "owner@firstsign.test");
+    assert.match(owner.text, /low reviews: Peach Roofing \(1\.0 of 5 from 3\)/);
+
+    // Still offered the lead when nobody else covers it.
+    await e.LEADS.put("contractors", JSON.stringify([roofer]));
+    const only = await read(await worker.fetch(post({ ...leadBody, lead_id: "only" }), e));
+    assert.equal(only.body.contractors[0].id, "c-roof");
+  } finally {
+    mail.restore();
+  }
+});
+
+test("one home counts once, however many times it rates", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env();
+    await rateFrom(e, [homes[0], homes[0].toUpperCase(), homes[0]], 1);
+    const res = await read(await worker.fetch(post({ ...leadBody, lead_id: "x" }), e));
+    assert.equal(res.body.contractors[0].id, "c-roof");
+    assert.equal(res.body.contractors[0].review_count, 1);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("only a homeowner whose request went to the contractor can rate them", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env();
+    const lead = await read(await worker.fetch(post(leadBody), e));
+    const good = {
+      review_token: lead.body.review_token,
+      contractor_id: "c-roof",
+      stars: 5,
+      comment: "Great",
+      job_done: true,
+    };
+    const send = async (change) =>
+      (await worker.fetch(post({ ...good, ...change }, "/reviews"), e)).status;
+    assert.equal(await send({ review_token: crypto.randomUUID() }), 403);
+    assert.equal(await send({ review_token: "" }), 403);
+    assert.equal(await send({ contractor_id: "c-nat" }), 403);
+    assert.equal(await send({ stars: 6 }), 400);
+    assert.equal(await send({ stars: 4.5 }), 400);
+    assert.equal(await send({ job_done: false }), 400);
+
+    mail.sent.length = 0;
+    for (let i = 0; i < 5; i++) assert.equal(await send({}), 200);
+    assert.equal(await send({}), 429);
+    assert.equal(mail.sent.length, 5);
+    assert.deepEqual(mail.sent[0].to, ["owner@firstsign.test"]);
+    assert.match(mail.sent[0].text, /Great/);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("the homeowner sees the checks, and never the contractor's contact details", async () => {
+  const checked = {
+    ...roofer,
+    phone: "404-555-0100",
+    registrationNumber: "13VH00000000",
+    registrationCheckedOn: "2026-12-01",
+    insuranceValidUntil: "2999-01-31",
+    googlePlaceId: "ChIJexample_place-id",
+  };
+  const parsed = parseContractors([checked]);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.contractors[0].googlePlaceId, "ChIJexample_place-id");
+
+  const mail = captureEmails();
+  const resend = globalThis.fetch;
+  let googleCalls = 0;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith("https://places.googleapis.com/")) {
+      googleCalls++;
+      assert.equal(init.headers["x-goog-api-key"], "g-key");
+      return Response.json({ rating: 4.7, userRatingCount: 123 });
+    }
+    return resend(url, init);
+  };
+  try {
+    const e = env({
+      GOOGLE_PLACES_API_KEY: "g-key",
+      LEADS: fakeKv({ contractors: JSON.stringify(parsed.contractors) }),
+    });
+    const { body } = await read(await worker.fetch(post(leadBody), e));
+    assert.deepEqual(body.contractors, [
+      {
+        id: "c-roof",
+        name: "Peach Roofing",
+        review_count: 0,
+        registration: "13VH00000000",
+        registration_checked_on: "2026-12-01",
+        insurance_valid_until: "2999-01-31",
+        google: { rating: 4.7, review_count: 123 },
+      },
+    ]);
+    assert.equal(googleCalls, 1);
+    const stored = [...e.LEADS.store.values()].join("\n");
+    assert.doesNotMatch(stored, /4\.7|123,|"google"/, "Google data was stored");
+
+    const homeowner = mail.sent.find((m) => m.to[0] === "ada@example.com");
+    assert.match(homeowner.text, /Peach Roofing/);
+    assert.match(homeowner.text, /query_place_id=ChIJexample_place-id/);
+    assert.doesNotMatch(homeowner.text, /4\.7|404-555-0100|rita@/);
+  } finally {
+    globalThis.fetch = resend;
+    mail.restore();
+  }
+});
+
+test("a failing Google lookup never blocks the request", async () => {
+  const mail = captureEmails();
+  const resend = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("googleapis")) throw new Error("down");
+    return resend(url, init);
+  };
+  try {
+    const list = [{ ...roofer, googlePlaceId: "ChIJexample_place-id" }];
+    const e = env({
+      GOOGLE_PLACES_API_KEY: "g-key",
+      LEADS: fakeKv({ contractors: JSON.stringify(list) }),
+    });
+    const { status, body } = await read(await worker.fetch(post(leadBody), e));
+    assert.equal(status, 200);
+    assert.equal(body.contractors[0].google, undefined);
+  } finally {
+    globalThis.fetch = resend;
+    mail.restore();
+  }
+});
+
+test("a request still goes out when ratings can't be read", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env();
+    e.LEADS.list = async () => {
+      throw new Error("limit reached");
+    };
+    const { status, body } = await read(await worker.fetch(post(leadBody), e));
+    assert.equal(status, 200);
+    assert.equal(body.contractors[0].id, "c-roof");
+  } finally {
+    mail.restore();
+  }
+});
+
+test("checks that are out of date or unfinished aren't shown", () => {
+  const shown = testing.publicContractor(
+    { ...roofer, registrationNumber: "13VH1", insuranceValidUntil: "2026-01-01" },
+    { average: null, count: 0 },
+    "2026-12-26",
+  );
+  assert.deepEqual(shown, { id: "c-roof", name: "Peach Roofing", review_count: 0 });
+  const bad = parseContractors([{ ...roofer, insuranceValidUntil: "2026-02-31" }]);
+  assert.match(bad.message, /insuranceValidUntil/);
 });

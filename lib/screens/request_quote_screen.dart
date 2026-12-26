@@ -270,9 +270,13 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
       // Send via the lead server or Formspree, whichever is configured.
       try {
         final result = await _quoteSubmit.submit(lead: lead, report: report);
-        await _persistLeadLocally(lead);
+        final sent = lead.copyWith(
+          contractors: result.contractors,
+          reviewToken: result.reviewToken,
+        );
+        await _persistLeadLocally(sent);
         await _goToConfirmation(
-          lead,
+          sent,
           deliveredRemotely: true,
           // Only the lead server emails contractors directly.
           sentToContractor:

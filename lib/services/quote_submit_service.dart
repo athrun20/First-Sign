@@ -9,6 +9,7 @@ import '../legal/privacy_copy.dart';
 import '../models/analysis_models.dart';
 import '../models/contractor_models.dart';
 import '../models/fire_rules.dart';
+import '../models/lead_contractor.dart';
 import '../models/lead_models.dart';
 import 'contractor_matching.dart';
 import 'contractor_store.dart';
@@ -65,6 +66,8 @@ class QuoteSubmitResult {
     this.contractorsMatched = 0,
     this.contractorsNotified = 0,
     this.contractorNotifySkipped = 0,
+    this.contractors = const [],
+    this.reviewToken = '',
   });
 
   final bool ok;
@@ -86,12 +89,20 @@ class QuoteSubmitResult {
   /// Matched invitees skipped (no email) or failed notify (best-effort).
   final int contractorNotifySkipped;
 
+  /// Who got the request, from the lead server.
+  final List<LeadContractor> contractors;
+
+  /// Lets the homeowner rate [contractors] later.
+  final String reviewToken;
+
   factory QuoteSubmitResult.success({
     bool homeownerConfirmAttempted = false,
     bool homeownerConfirmOk = false,
     int contractorsMatched = 0,
     int contractorsNotified = 0,
     int contractorNotifySkipped = 0,
+    List<LeadContractor> contractors = const [],
+    String reviewToken = '',
   }) => QuoteSubmitResult(
     ok: true,
     homeownerConfirmAttempted: homeownerConfirmAttempted,
@@ -99,6 +110,8 @@ class QuoteSubmitResult {
     contractorsMatched: contractorsMatched,
     contractorsNotified: contractorsNotified,
     contractorNotifySkipped: contractorNotifySkipped,
+    contractors: contractors,
+    reviewToken: reviewToken,
   );
 
   factory QuoteSubmitResult.failure(String message, {int? statusCode}) =>
@@ -319,12 +332,16 @@ class QuoteSubmitService {
     var matched = 0;
     var notified = 0;
     var confirmed = false;
+    var sentTo = const <LeadContractor>[];
+    var reviewToken = '';
     try {
       final decoded = jsonDecode(body);
       if (decoded is Map) {
         matched = (decoded['contractors_matched'] as num?)?.toInt() ?? 0;
         notified = (decoded['contractors_notified'] as num?)?.toInt() ?? 0;
         confirmed = decoded['homeowner_confirmed'] == true;
+        sentTo = LeadContractor.listFrom(decoded['contractors']);
+        reviewToken = decoded['review_token'] as String? ?? '';
       }
     } catch (_) {
       // A 2xx answer means the server has the request, even if its reply
@@ -339,6 +356,34 @@ class QuoteSubmitService {
       homeownerConfirmOk: confirmed,
       contractorsMatched: matched,
       contractorsNotified: notified,
+      contractors: sentTo,
+      reviewToken: reviewToken,
+    );
+  }
+
+  /// Sends the homeowner's rating of a contractor who got their request.
+  /// Throws [QuoteSubmitException] when the server doesn't take it.
+  Future<void> submitReview({
+    required String reviewToken,
+    required String contractorId,
+    required int stars,
+    required String comment,
+  }) async {
+    if (!usesLeadRouter) {
+      throw QuoteSubmitException('Reviews aren\u2019t set up in this app.');
+    }
+    await _postJson(
+      uri: Uri.parse(
+        leadRouterEndpoint.replaceFirst(RegExp(r'/leads$'), '/reviews'),
+      ),
+      payload: {
+        'review_token': reviewToken,
+        'contractor_id': contractorId,
+        'stars': stars,
+        'comment': comment.trim(),
+        'job_done': true,
+      },
+      failureLabel: 'review',
     );
   }
 

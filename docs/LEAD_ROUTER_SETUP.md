@@ -79,6 +79,42 @@ that they own the house and agreed to a contractor call. With no `restoration` c
 yourself. The price ($300, or $175 for a contractor with
 `"foundingPilot": true`) is in your copy of the email and in the lead record.
 
+### Checks and reviews
+
+You don't have to vouch for anyone. When a request goes out, the homeowner sees
+who got it, in the app and in their confirmation email, with these facts, and
+decides for themselves. Add them to a contractor in `contractors.json`:
+
+| Field | What to put there |
+| --- | --- |
+| `registrationNumber` | their state registration. In New Jersey it starts with `13VH`; look it up on the Division of Consumer Affairs site |
+| `registrationCheckedOn` | the day you looked it up, like `2027-01-31`. Without it the number isn't shown |
+| `insuranceValidUntil` | the end date on the insurance certificate they sent you. It stops showing after that day |
+| `googlePlaceId` | their Google place ID (search "Place ID Finder"). Adds a link to their Google reviews to the homeowner's email |
+
+Leave a field empty when you don't have it. The homeowner then sees "not on
+file. Ask for it before you hire."
+
+**First Sign reviews.** After the job, the homeowner opens **Profile → Your
+quote requests** on the device they used and gives 1 to 5 stars. Only someone
+whose request went to that contractor can rate them, once per property. Other
+homeowners see the average and the number of reviews. You get each review by
+email, with the comment.
+
+**Low scores.** Once 3 homeowners have rated a contractor and the average is
+under 3, they get a lead only when nobody else matches. Your copy of the lead
+says when that happened. The limits are `LOW_RATING` and `MIN_RATINGS` at the
+top of the worker.
+
+**Fake reviews.** The email names the key to delete in the `first-sign-leads`
+KV namespace. Remove a review only when it's fake, not because it's bad.
+
+**Google rating in the app (optional).** Create a key in Google Cloud with
+**Places API (New)** turned on, restrict it to that API, and save it on this
+worker as the Secret `GOOGLE_PLACES_API_KEY`. Google needs billing turned on
+and may charge past its free monthly amount. The rating is fetched live for
+each request and never saved, because Google doesn't allow keeping it. Don't type Google ratings in by hand.
+
 ## 4. Point the app at it
 
 In `formspree.env.json`:

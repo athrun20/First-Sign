@@ -7,7 +7,11 @@
     "serviceAreas": ["Atlanta", "Decatur", "30301"],
     "phone": "404-555-0100",
     "email": "rita@example.com",
-    "isActive": true
+    "isActive": true,
+    "registrationNumber": "",
+    "registrationCheckedOn": "",
+    "insuranceValidUntil": "",
+    "googlePlaceId": ""
   },
   {
     "id": "anywhere-exteriors",

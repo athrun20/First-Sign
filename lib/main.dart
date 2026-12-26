@@ -16,6 +16,7 @@ import 'screens/guided_capture_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/photo_review_screen.dart';
 import 'screens/privacy_screen.dart';
+import 'screens/my_requests_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/report_history_screen.dart';
 import 'services/branding_store.dart';
@@ -294,6 +295,11 @@ class FirstSignApp extends StatelessWidget {
           case '/privacy':
             return MaterialPageRoute<void>(
               builder: (_) => const PrivacyScreen(),
+              settings: settings,
+            );
+          case '/my-requests':
+            return MaterialPageRoute<void>(
+              builder: (_) => const MyRequestsScreen(),
               settings: settings,
             );
           case '/contractors':

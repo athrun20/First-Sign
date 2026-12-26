@@ -412,6 +412,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                               ),
                               dy: 16,
                             ),
+                            if (LeadStore.instance.leads.any(
+                              (l) => l.reviewDue(DateTime.now()),
+                            )) ...[
+                              const SizedBox(height: 14),
+                              _reveal(_cta, const _RateContractorCard()),
+                            ],
                             if (_hasDraft) ...[
                               const SizedBox(height: 14),
                               _reveal(
@@ -1380,6 +1386,37 @@ class _SoftLinkChip extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 // Resume draft
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// Shown a week after a request whose contractor isn't rated yet.
+class _RateContractorCard extends StatelessWidget {
+  const _RateContractorCard();
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: _HomeLux.surface,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(_HomeLux.cardRadius),
+      side: const BorderSide(color: _HomeLux.border),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: ListTile(
+      leading: const Icon(
+        Icons.star_outline_rounded,
+        color: _HomeLux.emeraldDeep,
+      ),
+      title: Text(
+        'Did your contractor do the work?',
+        style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700),
+      ),
+      subtitle: Text(
+        'Rate them to help other homeowners.',
+        style: GoogleFonts.inter(fontSize: 12.5, color: _HomeLux.body),
+      ),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () => unawaited(Navigator.of(context).pushNamed('/my-requests')),
+    ),
+  );
+}
 
 class _ResumeDraftCard extends StatelessWidget {
   const _ResumeDraftCard({

@@ -37,6 +37,7 @@ $headers = @{ Authorization = "Bearer $token" }
 if ($Show) {
   $result = Invoke-RestMethod -Method Get -Uri $url -Headers $headers
   $result.contractors | Format-Table id, companyName, name, email, isActive,
+    registrationNumber, registrationCheckedOn, insuranceValidUntil, googlePlaceId,
     @{ Label = "trades"; Expression = { $_.trades -join ", " } },
     @{ Label = "serviceAreas"; Expression = { $_.serviceAreas -join ", " } } -AutoSize
   exit 0

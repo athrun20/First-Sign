@@ -32,12 +32,16 @@ abstract final class PrivacyCopy {
     AiPhotoProvider.gemini =>
       'Scan photos are sent to Google\'s Gemini AI to be checked. Photos and '
           'reports are saved on this device. Quote requests email your contact '
-          'details and a report summary to our team.',
+          'details and a report summary to $quoteRecipients.',
     AiPhotoProvider.claude =>
       'Scan photos are sent to Anthropic\'s Claude AI to be checked. Photos and '
           'reports are saved on this device. Quote requests email your contact '
-          'details and a report summary to our team.',
+          'details and a report summary to $quoteRecipients.',
   };
+
+  static String get quoteRecipients => AppConfig.leadRouterConfigured
+      ? 'one local contractor and our team'
+      : 'our team';
 
   /// How photos are analyzed, for the privacy screen.
   static String analysisLineFor(AiPhotoProvider? provider) =>
@@ -72,7 +76,10 @@ abstract final class PrivacyCopy {
             'server keeps a record for about 13 months with the property '
             'address, score, type of work and any fire date, but not your '
             'name, phone or email. Your '
-            'photos and full report are not sent.'
+            'photos and full report are not sent.\n'
+            '• If you rate a contractor, we send your stars and comment to our '
+            'server and keep them without your name. Homeowners see only the '
+            'average. Our team reads the comments.'
       : '• When you request a quote, we email your contact details and a report '
             'summary (score, top findings, planning range) via Formspree to our '
             'team, and send a short confirmation to the email you entered. A '
@@ -99,8 +106,8 @@ This is an AI exterior screening tool — not a licensed home inspection, apprai
 
   /// Profile screen intro under the title.
   static const profileIntro =
-      'Saved on this device for faster quote requests. Shared with our team '
-      'only when you submit a quote.';
+      'Saved on this device for faster quote requests. Shared only '
+      'when you submit a quote.';
 
   /// Report history empty-state privacy note.
   static const reportsStayLocal =
@@ -142,6 +149,15 @@ This is an AI exterior screening tool — not a licensed home inspection, apprai
 
   /// Planning-range footnote (report cards, PDF). Canonical text in [CostCopy].
   static const planningRangeNote = CostCopy.footnote;
+
+  // ── Contractor reviews ───────────────────────────────────────────────────
+
+  static const contractorChoice =
+      'Hiring them is your choice. First Sign doesn\u2019t guarantee their work.';
+
+  static const reviewNote =
+      'Homeowners see only the average. Your comment goes to our team, without '
+      'your name.';
 
   // ── Quote request ────────────────────────────────────────────────────────
 
