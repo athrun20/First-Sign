@@ -54,9 +54,7 @@ class _ReportHistoryScreenState extends State<ReportHistoryScreen> {
   }
 
   Future<void> _delete(SavedReport report) async {
-    final label = report.report.conditionLabel.trim().isEmpty
-        ? 'this assessment'
-        : '"${report.report.conditionLabel.trim()}"';
+    final label = '"${report.report.shortTitle}"';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -184,6 +182,7 @@ class _ReportHistoryScreenState extends State<ReportHistoryScreen> {
       final top = r.report.topPriorityIssue;
       final hay = [
         r.report.conditionLabel,
+        r.report.shortTitle,
         r.relativeDateLabel,
         _absoluteDate(r.createdAt),
         '${r.score}',
@@ -549,7 +548,8 @@ class _HomeHealthDashboardHero extends StatelessWidget {
                     key: ValueKey(latest.id),
                     score: score,
                     accent: accent,
-                    size: 148,
+                    // Leaves room for "Foundation" on narrow phones.
+                    size: MediaQuery.sizeOf(context).width < 400 ? 120 : 148,
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -926,7 +926,7 @@ class _SearchField extends StatelessWidget {
       ),
       cursorColor: AppLux.teal,
       decoration: InputDecoration(
-        hintText: 'Search by condition, finding, or score…',
+        hintText: 'Search your reports',
         hintStyle: GoogleFonts.inter(
           fontSize: 14,
           fontWeight: FontWeight.w500,
@@ -997,24 +997,22 @@ class _FilterChips extends StatelessWidget {
     final items = <(_ReportFilter, String)>[
       (_ReportFilter.all, 'All'),
       (_ReportFilter.thisWeek, 'This week'),
-      (_ReportFilter.strong, 'Strong 85+'),
-      (_ReportFilter.needsAttention, 'Needs attention'),
+      (_ReportFilter.strong, 'Strong'),
+      (_ReportFilter.needsAttention, 'Low score'),
     ];
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (var i = 0; i < items.length; i++) ...[
-            if (i > 0) const SizedBox(width: 8),
-            _Chip(
-              label: items[i].$2,
-              selected: value == items[i].$1,
-              onTap: () => onChanged(items[i].$1),
-            ),
-          ],
-        ],
-      ),
+    // Wraps rather than running off the edge when the text is set larger.
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final item in items)
+          _Chip(
+            label: item.$2,
+            selected: value == item.$1,
+            onTap: () => onChanged(item.$1),
+          ),
+      ],
     );
   }
 }
@@ -1040,7 +1038,7 @@ class _Chip extends StatelessWidget {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
           decoration: AppLux.chip(selected: selected),
           child: Text(
             label,
@@ -1081,9 +1079,6 @@ class _ReportCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final top = report.report.topPriorityIssue;
-    final condition = report.report.conditionLabel.trim().isEmpty
-        ? 'Exterior assessment'
-        : report.report.conditionLabel.trim();
     final range = report.report.estimatedRepairRange.trim();
     final rangeChip = range.isEmpty ? '' : CostCopy.chip(range);
 
@@ -1205,7 +1200,7 @@ class _ReportCard extends StatelessWidget {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            condition,
+                            report.report.shortTitle,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.inter(
@@ -1298,8 +1293,8 @@ class _ReportCard extends StatelessWidget {
                         child: Text(
                           top == null
                               ? 'No priority findings flagged'
-                              : 'Priority: ${top.storyTitle}',
-                          maxLines: 1,
+                              : 'Where: ${top.shortLocation}',
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: GoogleFonts.inter(
                             fontSize: 12.5,
@@ -1319,29 +1314,35 @@ class _ReportCard extends StatelessWidget {
                 const SizedBox(height: 12),
                 // Meta row
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    _MetaChip(
-                      icon: Icons.photo_library_outlined,
-                      label:
-                          '${report.photoCount} photo${report.photoCount == 1 ? '' : 's'}',
+                    // Wraps, so a long price moves to its own line instead of
+                    // being cut off.
+                    Expanded(
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 6,
+                        children: [
+                          _MetaChip(
+                            icon: Icons.photo_library_outlined,
+                            label:
+                                '${report.photoCount} photo${report.photoCount == 1 ? '' : 's'}',
+                          ),
+                          _MetaChip(
+                            icon: Icons.list_alt_rounded,
+                            label:
+                                '${report.findingsCount} finding${report.findingsCount == 1 ? '' : 's'}',
+                          ),
+                          if (rangeChip.isNotEmpty)
+                            _MetaChip(
+                              icon: Icons.payments_outlined,
+                              label: rangeChip,
+                              teal: true,
+                            ),
+                        ],
+                      ),
                     ),
                     const SizedBox(width: 8),
-                    _MetaChip(
-                      icon: Icons.list_alt_rounded,
-                      label:
-                          '${report.findingsCount} finding${report.findingsCount == 1 ? '' : 's'}',
-                    ),
-                    if (rangeChip.isNotEmpty) ...[
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: _MetaChip(
-                          icon: Icons.payments_outlined,
-                          label: rangeChip,
-                          teal: true,
-                        ),
-                      ),
-                    ],
-                    const Spacer(),
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -1429,7 +1430,7 @@ class _MetaChip extends StatelessWidget {
         Flexible(
           child: Text(
             label,
-            maxLines: 1,
+            maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: GoogleFonts.inter(
               fontSize: 11.5,
