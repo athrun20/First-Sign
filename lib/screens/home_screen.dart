@@ -1,5 +1,4 @@
 import 'dart:async' show unawaited;
-import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -16,6 +15,7 @@ import '../services/lead_store.dart';
 import '../services/onboarding_store.dart';
 import '../services/report_store.dart';
 import '../widgets/brand_mark.dart';
+import '../widgets/glass_panel.dart';
 import '../widgets/onboarding_sheet.dart';
 
 /// Premium Home tokens — living AI dashboard (Apple Health for homes).
@@ -723,11 +723,10 @@ class _LivingDashboardHero extends StatelessWidget {
     final gapAfterRule = hasReport ? 18.0 : 14.0;
     final gapBeforeCta = hasReport ? 24.0 : 18.0;
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(_HomeLux.cardRadius),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-        child: Container(
+    return GlassPanel(
+      radius: _HomeLux.cardRadius,
+      backing: _HomeLux.bg,
+      child: Container(
           width: double.infinity,
           decoration: _HomeLux.glassCard(),
           child: Stack(
@@ -995,7 +994,6 @@ class _LivingDashboardHero extends StatelessWidget {
             ],
           ),
         ),
-      ),
     );
   }
 }

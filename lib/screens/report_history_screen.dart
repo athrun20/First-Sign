@@ -1,5 +1,4 @@
 import 'dart:async' show unawaited;
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -13,6 +12,7 @@ import '../models/twin_zone.dart';
 import '../services/report_store.dart';
 import '../theme/app_lux.dart';
 import '../widgets/condition_score_dial.dart';
+import '../widgets/glass_panel.dart';
 
 /// Sort / filter chips for the report list.
 enum _ReportFilter { all, thisWeek, strong, needsAttention }
@@ -505,11 +505,10 @@ class _HomeHealthDashboardHero extends StatelessWidget {
       ('Gutters', TwinZone.gutters),
     ];
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(26),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-        child: Container(
+    return GlassPanel(
+      radius: 26,
+      backing: const Color(0xFFF5F7F9),
+      child: Container(
           width: double.infinity,
           padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
           decoration: BoxDecoration(
@@ -601,7 +600,6 @@ class _HomeHealthDashboardHero extends StatelessWidget {
             ],
           ),
         ),
-      ),
     );
   }
 }
