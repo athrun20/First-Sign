@@ -25,6 +25,13 @@ extension TwinZoneLabel on TwinZone {
 abstract final class TwinZoneCopy {
   static const tapHelper = 'Tap a surface to see findings for that area.';
 
+  /// Shown when a finding from [source] also affects the picked [zone].
+  static String relatedLine(TwinZone source, TwinZone zone) => source ==
+          TwinZone.none
+      ? 'This can affect the ${zone.surfaceLabel.toLowerCase()}.'
+      : 'Found at the ${source.surfaceLabel.toLowerCase()}, but it can affect '
+            'the ${zone.surfaceLabel.toLowerCase()}.';
+
   static String noIssuesLine(TwinZone zone) =>
       'No issues flagged on ${zone.surfaceLabel} from these photos.';
 }

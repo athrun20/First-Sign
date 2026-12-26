@@ -163,6 +163,63 @@ void main() {
       expect(find.text('View evidence →'), findsWidgets);
     });
 
+    testWidgets('a finding that names the foundation shows there too', (
+      tester,
+    ) async {
+      final drain = issue(
+        title: 'Water May Be Dumping Near Foundation',
+        location: 'Downspout outlets & soil at grade',
+      );
+      expect(drain.twinZone, TwinZone.gutters);
+      expect(drain.relatedZones, {TwinZone.gutters, TwinZone.foundation});
+      expect(issue(title: 'Possible Gutter Overflow').relatedZones, {
+        TwinZone.gutters,
+      });
+      final report = reportWith([drain]);
+      // One finding still counts as one area to watch.
+      expect(report.monitorAreaCount, 1);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AnalysisReportScreen(photos: const [], report: report),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+
+      final zone = find.widgetWithText(InkWell, 'Foundation');
+      await tester.ensureVisible(zone);
+      await tester.pump();
+      await tester.tap(zone);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+
+      expect(find.byKey(const Key('twin-zone-summary')), findsOneWidget);
+      expect(find.byKey(const Key('twin-zone-empty')), findsNothing);
+      expect(
+        find.text('Found at the gutters, but it can affect the foundation.'),
+        findsOneWidget,
+      );
+    });
+
+    test('the Condition story is three short sentences', () {
+      final report = AnalysisReport(
+        overallScore: 88,
+        conditionLabel:
+            'Good — Solid screening; note on Water May Be Dumping Near Foundation',
+        estimatedRepairRange: r'$50 – $250',
+        analysisSource: 'AI photo review · Gemini (gemini-3.6-flash)',
+        photoCount: 1,
+        issues: [issue(title: 'Water May Be Dumping Near Foundation')],
+      );
+      expect(
+        report.conditionStory,
+        'Overall: Good, 88 out of 100. '
+        'The one thing to look at: Water May Be Dumping Near Foundation. '
+        'This is based on one photo checked by Gemini, so other sides of the '
+        'house are not covered.',
+      );
+    });
+
     testWidgets('tap Roof with no roof finding is a calm empty', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
