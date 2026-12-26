@@ -56,6 +56,9 @@ try {
     -ContentType "application/json; charset=utf-8" `
     -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
   Write-Host "Saved $($result.saved) contractors ($($result.active) active)." -ForegroundColor Green
+  foreach ($line in $result.no_leads_yet) {
+    Write-Host "  Gets no leads yet: $line" -ForegroundColor Yellow
+  }
 } catch {
   $detail = $_.ErrorDetails.Message
   if ($detail) { Write-Host $detail -ForegroundColor Yellow }

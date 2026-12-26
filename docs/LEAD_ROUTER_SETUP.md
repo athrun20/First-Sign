@@ -6,8 +6,8 @@ homeowner's install doesn't need its own list.
 
 For each request it:
 
-1. Matches active contractors by trade (from the report's top findings) and
-   service area (city words or ZIP), with the same rules as the app.
+1. Matches active contractors who have registration and insurance on file, by
+   trade (from the report's top findings) and service area (city words or ZIP).
 2. Emails the best match (one contractor per lead by default). Their reply
    goes straight to the homeowner.
 3. Emails you a copy that says who got the lead, or that nobody matched.
@@ -92,8 +92,11 @@ decides for themselves. Add them to a contractor in `contractors.json`:
 | `insuranceValidUntil` | the end date on the insurance certificate they sent you. It stops showing after that day |
 | `googlePlaceId` | their Google place ID (search "Place ID Finder"). Adds a link to their Google reviews to the homeowner's email |
 
-Leave a field empty when you don't have it. The homeowner then sees "not on
-file. Ask for it before you hire."
+**No leads until both are on file.** A contractor gets no leads until
+`registrationNumber`, `registrationCheckedOn` and `insuranceValidUntil` are all
+filled in, and leads stop the day after the insurance ends. The upload script
+lists who is missing what, and your copy of a lead names anyone skipped. If
+nobody who fits has both, the lead comes only to you.
 
 **First Sign reviews.** After the job, the homeowner opens **Profile → Your
 quote requests** on the device they used and gives 1 to 5 stars. Only someone
