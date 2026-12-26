@@ -573,7 +573,7 @@ function contractorEmail(lead, match) {
     `Property: ${lead.address}`,
     `Best time: ${lead.preferredContact || "Anytime"}`,
     "",
-    ...fireLines(lead),
+    ...fireLines(lead, 1),
     ...reportLines(lead),
     "",
     `Matched on: ${match.matchedTrades.join(", ")}`,
@@ -611,7 +611,7 @@ function ownerEmail(lead, matches, sentTo) {
     `Property: ${lead.address}`,
     `Best time: ${lead.preferredContact || "Anytime"}`,
     "",
-    ...fireLines(lead),
+    ...fireLines(lead, sentTo.length),
     ...fireOwnerLines(lead, sentTo),
     ...reportLines(lead),
     "",
@@ -645,11 +645,13 @@ function homeownerEmail(lead, contractorsNotified) {
 }
 
 /** The homeowner's answers about the fire. Empty on other leads. */
-function fireLines(lead) {
+function fireLines(lead, sentCount) {
   if (!lead.fire) return [];
   const f = lead.fire;
   return [
-    "FIRE LEAD (sent to one contractor only)",
+    sentCount > 0
+      ? "FIRE LEAD (sent to one contractor only)"
+      : "FIRE LEAD (not sent to a contractor yet)",
     `Date of the fire: ${f.date || "(not given)"}`,
     `Insurance claim open: ${f.claimOpen || "(not given)"}`,
     `Adjuster assigned: ${f.adjusterAssigned || "(not given)"}`,

@@ -1,3 +1,4 @@
+import '../config/app_config.dart';
 import '../services/ai_photo_review_service.dart';
 import 'cost_copy.dart';
 import 'product_copy.dart';
@@ -52,25 +53,42 @@ abstract final class PrivacyCopy {
               'photos and use them to improve its products, and people at '
               'Google may review them. Please avoid photos that show people, '
               'license plates or personal papers. If Gemini can\'t be reached, '
-              'the scan runs on this device instead.',
+              'the scan stops and you can try again.',
         AiPhotoProvider.claude =>
           '• To check your home, the photos from each scan are sent to '
               'Anthropic\'s Claude AI service, which looks at them and sends '
               'back findings. Under Anthropic\'s commercial terms, the photos '
               'are not used to train its AI models. If Claude can\'t be '
-              'reached, the scan runs on this device instead.',
+              'reached, the scan stops and you can try again.',
       };
+
+  /// Where a quote request goes, for the privacy screen.
+  static String quoteLineFor({required bool leadServer}) => leadServer
+      ? '• When you request a quote, we send your contact details and a report '
+            'summary (score, top findings, planning range) to our server, which '
+            'emails them to one local contractor we pick for your area and to '
+            'our team, and sends a short confirmation to the email you entered. '
+            'For fire damage, your answers about the fire are sent too. Our '
+            'server keeps a record for about 13 months with the property '
+            'address, score, type of work and any fire date, but not your '
+            'name, phone or email. Your '
+            'photos and full report are not sent.'
+      : '• When you request a quote, we email your contact details and a report '
+            'summary (score, top findings, planning range) via Formspree to our '
+            'team, and send a short confirmation to the email you entered. A '
+            'contractor lead is also saved on this device for follow-up tools.';
 
   static String get body => bodyFor(configuredAiProvider);
 
-  static String bodyFor(AiPhotoProvider? provider) =>
+  static String bodyFor(AiPhotoProvider? provider, {bool? leadServer}) =>
       '''
 ${ProductCopy.displayName} is built local-first.
 
 • Photos you capture are stored on this device (compressed) so you can reopen reports and resume a scan.
 ${analysisLineFor(provider)}
 • Profile details (name, phone, email, address) stay on this device and autofill quote requests — they are not shared until you submit a quote.
-• When you request a quote, we email your contact details and a report summary (score, top findings, planning range) via Formspree to our team, and send a short confirmation to the email you entered. A contractor lead is also saved on this device for follow-up tools. There is no full cloud backup of photos or reports.
+${quoteLineFor(leadServer: leadServer ?? AppConfig.leadRouterConfigured)}
+• There is no full cloud backup of photos or reports.
 • Shared PDFs leave your device when you export or share them. Treat them like any other file you send.
 • Demo Mode uses illustrated sample images, not a real property.
 
