@@ -28,6 +28,11 @@ function fakeKv(initial = {}) {
   };
 }
 
+const checks = {
+  registrationNumber: "13VH00000000",
+  registrationCheckedOn: "2026-12-01",
+  insuranceValidUntil: "2999-01-31",
+};
 const roofer = {
   id: "c-roof",
   name: "Rita Roofer",
@@ -36,6 +41,7 @@ const roofer = {
   serviceAreas: ["Atlanta", "30301"],
   email: "rita@peachroofing.test",
   isActive: true,
+  ...checks,
 };
 const nationalRoofer = {
   id: "c-nat",
@@ -45,6 +51,7 @@ const nationalRoofer = {
   serviceAreas: [],
   email: "nate@anywhere.test",
   isActive: true,
+  ...checks,
 };
 const painter = {
   id: "c-paint",
@@ -53,6 +60,7 @@ const painter = {
   serviceAreas: ["Atlanta"],
   email: "pat@paint.test",
   isActive: true,
+  ...checks,
 };
 
 function env(overrides = {}) {
@@ -337,7 +345,14 @@ test("PUT replaces the shared list and GET reads it back", async () => {
     e,
   );
   assert.equal(put.status, 200);
-  assert.deepEqual(await put.json(), { ok: true, saved: 2, active: 1 });
+  assert.deepEqual(await put.json(), {
+      ok: true,
+      saved: 2,
+      active: 1,
+      no_leads_yet: [
+        "Peach Roofing: no checked registration or current insurance on file",
+      ],
+    });
 
   const get = await worker.fetch(
     new Request("https://x.test/contractors", {
@@ -412,6 +427,7 @@ const restorer = (id, extra = {}) => ({
   serviceAreas: ["Totowa"],
   email: `${id}@restore.test`,
   isActive: true,
+  ...checks,
   ...extra,
 });
 const fireBody = {
@@ -700,11 +716,59 @@ test("a request still goes out when ratings can't be read", async () => {
 
 test("checks that are out of date or unfinished aren't shown", () => {
   const shown = testing.publicContractor(
-    { ...roofer, registrationNumber: "13VH1", insuranceValidUntil: "2026-01-01" },
+    { ...roofer, registrationCheckedOn: "", insuranceValidUntil: "2026-01-01" },
     { average: null, count: 0 },
     "2026-12-26",
   );
   assert.deepEqual(shown, { id: "c-roof", name: "Peach Roofing", review_count: 0 });
   const bad = parseContractors([{ ...roofer, insuranceValidUntil: "2026-02-31" }]);
   assert.match(bad.message, /insuranceValidUntil/);
+});
+
+test("nobody gets a lead until registration and insurance are both on file", async () => {
+  const day = (offset) =>
+    new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+  const { registrationCheckedOn, ...neverChecked } = checks;
+  const { insuranceValidUntil, ...uninsured } = checks;
+  const cases = [
+    [{}, false],
+    [neverChecked, false],
+    [uninsured, false],
+    [{ ...checks, insuranceValidUntil: day(-1) }, false],
+    [{ ...checks, insuranceValidUntil: day(0) }, true],
+    [checks, true],
+  ];
+  for (const [onFile, gets] of cases) {
+    const bare = { id: "c1", name: "Rita", trades: ["roofing"], email: "rita@r.test" };
+    const mail = captureEmails();
+    try {
+      const e = env({
+        LEADS: fakeKv({ contractors: JSON.stringify([{ ...bare, ...onFile }]) }),
+      });
+      const { status, body } = await read(await worker.fetch(post(leadBody), e));
+      assert.equal(status, 200);
+      assert.equal(body.contractors_notified, gets ? 1 : 0, JSON.stringify(onFile));
+      assert.equal(mail.sent.some((m) => m.to[0] === "rita@r.test"), gets);
+      const owner = mail.sent.find((m) => m.to[0] === "owner@firstsign.test");
+      assert.equal(/Skipped Rita: no /.test(owner.text), !gets);
+    } finally {
+      mail.restore();
+    }
+  }
+});
+
+test("a checked contractor gets the lead over a better match without checks", async () => {
+  const mail = captureEmails();
+  try {
+    const better = { ...roofer, insuranceValidUntil: "2020-01-01" };
+    const e = env({
+      LEADS: fakeKv({ contractors: JSON.stringify([better, nationalRoofer]) }),
+    });
+    const { body } = await read(await worker.fetch(post(leadBody), e));
+    assert.equal(body.contractors[0].id, "c-nat");
+    const owner = mail.sent.find((m) => m.to[0] === "owner@firstsign.test");
+    assert.match(owner.text, /Skipped Peach Roofing: no current insurance on file/);
+  } finally {
+    mail.restore();
+  }
 });

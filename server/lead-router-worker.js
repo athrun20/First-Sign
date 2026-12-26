@@ -163,9 +163,12 @@ async function handleLead(request, env, cors) {
 
   const contractors = await loadContractors(env);
   const limit = lead.fire ? 1 : positiveInt(env.MAX_CONTRACTORS_PER_LEAD, 1);
+  // Nobody gets a lead until their registration and insurance are on file.
+  const fits = matchContractors(contractors, lead.trades, lead.address);
+  const unchecked = fits.filter((m) => missingChecks(m.contractor).length > 0);
   const { matches, heldBack } = await rankByReviews(
     env,
-    matchContractors(contractors, lead.trades, lead.address),
+    fits.filter((m) => missingChecks(m.contractor).length === 0),
   );
   const chosen = matches.filter((m) => isEmail(m.contractor.email)).slice(0, limit);
 
@@ -191,7 +194,7 @@ async function handleLead(request, env, cors) {
       (sentTo.length > 0
         ? `Lead sent to ${sentTo.map((m) => displayName(m.contractor)).join(", ")} · ${lead.address}`
         : `Lead with no contractor yet · ${lead.address}`),
-    text: ownerEmail(lead, matches, sentTo, heldBack),
+    text: ownerEmail(lead, matches, sentTo, heldBack, unchecked),
   });
 
   if (!ownerOk && sentTo.length === 0) {
@@ -403,6 +406,18 @@ async function rankByReviews(env, matches) {
   };
 }
 
+/** What a contractor still needs on file before getting any lead. */
+function missingChecks(c, today = new Date().toISOString().slice(0, 10)) {
+  const missing = [];
+  if (!c.registrationNumber || !c.registrationCheckedOn) {
+    missing.push("checked registration");
+  }
+  if (!c.insuranceValidUntil || c.insuranceValidUntil < today) {
+    missing.push("current insurance");
+  }
+  return missing;
+}
+
 /** What a homeowner may see about a contractor. No email or phone. */
 function publicContractor(c, rating, today = new Date().toISOString().slice(0, 10)) {
   const out = {
@@ -578,6 +593,9 @@ async function handleContractors(request, env, cors) {
       ok: true,
       saved: parsed.contractors.length,
       active: parsed.contractors.filter((c) => c.isActive).length,
+      no_leads_yet: parsed.contractors
+        .filter((c) => c.isActive && missingChecks(c).length > 0)
+        .map((c) => `${displayName(c)}: no ${missingChecks(c).join(" or ")} on file`),
     },
     cors,
   );
@@ -840,7 +858,7 @@ function contractorEmail(lead, match) {
   ].join("\n");
 }
 
-function ownerEmail(lead, matches, sentTo, heldBack = []) {
+function ownerEmail(lead, matches, sentTo, heldBack = [], unchecked = []) {
   const sent =
     sentTo.length > 0
       ? sentTo
@@ -854,7 +872,9 @@ function ownerEmail(lead, matches, sentTo, heldBack = []) {
         ? "A contractor matched, but their email didn't send. "
         : lead.trades.length === 0
           ? "The report named no trade to match on. "
-          : "No active contractor covers these trades at this address. ";
+          : unchecked.length > 0
+            ? "Every contractor that fits is missing a check (see below). "
+            : "No active contractor covers these trades at this address. ";
   return [
     `New First Sign lead. Sent to: ${sent}.`,
     why ? `${why}You can pass it on yourself.` : "",
@@ -872,6 +892,11 @@ function ownerEmail(lead, matches, sentTo, heldBack = []) {
     "",
     `Trades: ${lead.trades.join(", ") || "(none)"}`,
     `Contractors that matched: ${matches.length}`,
+    ...unchecked.map(
+      (m) =>
+        `Skipped ${displayName(m.contractor)}: no ` +
+        `${missingChecks(m.contractor).join(" or ")} on file`,
+    ),
     ...heldBack.map(
       (m) =>
         `Moved to the back for low reviews: ${displayName(m.contractor)} ` +
@@ -1118,5 +1143,6 @@ export const testing = {
   homeownerEmail,
   fireOwnerLines,
   publicContractor,
+  missingChecks,
   isEmail,
 };
