@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../theme/app_lux.dart';
+import 'glass_panel.dart';
 
 /// Good / Stable / Needs Attention from overall score bands used across the app.
 ///
@@ -31,6 +32,7 @@ class ConditionScoreDial extends StatefulWidget {
     required this.score,
     this.accent,
     this.size = 196,
+    this.glows = kRichEffects,
   });
 
   /// Latest report overall score (0–100). Always real data.
@@ -40,6 +42,9 @@ class ConditionScoreDial extends StatefulWidget {
   final Color? accent;
 
   final double size;
+
+  /// Soft pulsing glow around the ring; off on the web (see [kRichEffects]).
+  final bool glows;
 
   @override
   State<ConditionScoreDial> createState() => _ConditionScoreDialState();
@@ -57,7 +62,7 @@ class _ConditionScoreDialState extends State<ConditionScoreDial>
       vsync: this,
       duration: const Duration(milliseconds: 3000),
     );
-    unawaited(_glowPulse.repeat(reverse: true));
+    if (widget.glows) unawaited(_glowPulse.repeat(reverse: true));
   }
 
   @override
@@ -128,6 +133,7 @@ class _ConditionScoreDialState extends State<ConditionScoreDial>
                   progress: animated,
                   accent: accent,
                   glow: glow,
+                  glows: widget.glows,
                 ),
                 child: child,
               ),
@@ -146,11 +152,13 @@ class _ConditionScoreDialPainter extends CustomPainter {
     required this.progress,
     required this.accent,
     required this.glow,
+    required this.glows,
   });
 
   final double progress;
   final Color accent;
   final double glow;
+  final bool glows;
 
   static const int _dotCount = 48;
 
@@ -194,7 +202,7 @@ class _ConditionScoreDialPainter extends CustomPainter {
           strength,
         )!;
 
-        if (strength > 0.35) {
+        if (glows && strength > 0.35) {
           final bloom = strength * (0.55 + 0.45 * g);
           glowPaint.color = accent.withValues(alpha: 0.10 + 0.14 * bloom);
           canvas.drawCircle(pos, r * (1.9 + 0.55 * g * strength), glowPaint);
@@ -209,7 +217,7 @@ class _ConditionScoreDialPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = stroke + 12 + 3 * g * p
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7);
-    canvas.drawCircle(center, arcR, haloPaint);
+    if (glows) canvas.drawCircle(center, arcR, haloPaint);
 
     final trackPaint = Paint()
       ..color = AppLux.border.withValues(alpha: 0.95)
@@ -235,7 +243,7 @@ class _ConditionScoreDialPainter extends CustomPainter {
       ..strokeWidth = stroke + 5 + 3 * g
       ..strokeCap = StrokeCap.round
       ..maskFilter = MaskFilter.blur(BlurStyle.normal, 5 + 2 * g);
-    canvas.drawArc(rect, start, sweep, false, arcGlow);
+    if (glows) canvas.drawArc(rect, start, sweep, false, arcGlow);
 
     final progressPaint = Paint()
       ..shader = SweepGradient(
