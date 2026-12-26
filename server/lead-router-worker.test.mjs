@@ -442,6 +442,7 @@ test("a fire lead goes to one restoration contractor, even if two may share", as
     assert.doesNotMatch(mail.sent[0].text, /Price:/);
     const owner = mail.sent[1].text;
     assert.match(owner, /Price: \$175/);
+    assert.match(owner, /FIRE LEAD \(sent to one contractor only\)/);
     assert.match(owner, /Over 30 days/);
     assert.match(owner, /home improvement contractor registration/);
     const [, saved] = [...e.LEADS.store.entries()].find(([k]) => k.startsWith("lead:"));
@@ -481,6 +482,7 @@ test("a fire lead with no restoration contractor goes to nobody but the owner", 
     assert.equal(data.contractors_notified, 0);
     assert.equal(mail.sent[0].to[0], "owner@firstsign.test");
     assert.match(mail.sent[0].subject, /^FIRE · Lead with no contractor yet/);
+    assert.match(mail.sent[0].text, /FIRE LEAD \(not sent to a contractor yet\)/);
   } finally {
     mail.restore();
   }

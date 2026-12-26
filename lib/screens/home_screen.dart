@@ -388,7 +388,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (kIsWeb) ...[
+                            // Visitors already on a phone don't need it.
+                            if (kIsWeb &&
+                                MediaQuery.sizeOf(context).width >= 600) ...[
                               _reveal(
                                 _hero,
                                 const _WebBestOnPhoneNote(),

@@ -31,6 +31,10 @@ flutter run -d windows
 flutter run -d android       # physical phone or emulator
 ```
 
+### Public website
+
+See [docs/WEB_RELEASE.md](docs/WEB_RELEASE.md). Use `scripts\build_web_release.ps1`, which keeps API keys out of the site.
+
 ### Android phone (dev install)
 
 1. **Install Android Studio** (includes SDK + platform-tools).  

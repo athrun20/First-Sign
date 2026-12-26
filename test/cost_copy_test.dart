@@ -130,6 +130,20 @@ void main() {
       );
     });
 
+    test('says who gets a quote request, with and without the lead server', () {
+      const g = AiPhotoProvider.gemini;
+      final server = PrivacyCopy.bodyFor(g, leadServer: true);
+      expect(server, contains('one local contractor'));
+      expect(server, contains('keeps a record'));
+      expect(server, isNot(contains('Formspree')));
+      expect(
+        PrivacyCopy.bodyFor(g, leadServer: false),
+        contains('via Formspree to our team'),
+      );
+      // A failed AI check stops the scan; it no longer runs on the device.
+      expect(server, contains('the scan stops and you can try again'));
+    });
+
     test('Claude: says photos go to Anthropic', () {
       const c = AiPhotoProvider.claude;
       expect(PrivacyCopy.bodyFor(c), contains("Anthropic's Claude AI"));
