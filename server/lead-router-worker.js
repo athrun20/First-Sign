@@ -29,11 +29,16 @@
 //                             keeps a busy day inside Resend's free 100
 //                             emails a day (up to 3 emails per lead).
 //   HOMEOWNER_CONFIRMATION    "off" to skip the homeowner's email.
+//   GOOGLE_PLACES_API_KEY     (Secret) shows a contractor's live Google rating
+//                             to the homeowner. Needs googlePlaceId on the
+//                             contractor. Leave out to skip it.
 //   ALLOWED_ORIGIN            Web address allowed to call this from a
 //                             browser. Default: any site.
 //
 // Endpoints:
 //   POST /leads        a quote request from the app (no password)
+//   POST /reviews      a homeowner's rating of the contractor who got their
+//                      request (needs the review_token from POST /leads)
 //   GET  /contractors  the contractor list   (Authorization: Bearer ADMIN_TOKEN)
 //   PUT  /contractors  replace the list      (Authorization: Bearer ADMIN_TOKEN)
 //   GET  /             a health check that shows what is set up
@@ -46,6 +51,15 @@ const MAX_CONTRACTORS = 500;
 // Lead records are kept so you can see who got which lead (for billing
 // later). They hold no phone number or email address.
 const LEAD_RECORD_TTL_SECONDS = 400 * 24 * 60 * 60;
+
+// A contractor averaging under LOW_RATING, once MIN_RATINGS homeowners have
+// rated them, is offered a lead only when nobody else matches it.
+const LOW_RATING = 3;
+const MIN_RATINGS = 3;
+// Ratings are looked up for this many of the best matches per lead.
+const MAX_RATED_MATCHES = 10;
+// Each save emails the owner, so changes to one review are limited.
+const MAX_REVIEW_SAVES = 5;
 
 const TRADES = [
   "roofing",
@@ -83,10 +97,16 @@ export default {
         }
         return await handleLead(request, env, cors);
       }
+      if (path === "/reviews") {
+        if (request.method !== "POST") {
+          return error(405, "Send reviews with POST.", cors);
+        }
+        return await handleReview(request, env, cors);
+      }
       if (path === "/contractors") {
         return await handleContractors(request, env, cors);
       }
-      return error(404, "Unknown address. Use /leads or /contractors.", cors);
+      return error(404, "Unknown address. Use /leads, /reviews or /contractors.", cors);
     } catch (e) {
       console.log("lead server error", e && e.stack ? e.stack : e);
       return error(500, "The lead server hit an error. Please try again.", cors);
@@ -143,7 +163,10 @@ async function handleLead(request, env, cors) {
 
   const contractors = await loadContractors(env);
   const limit = lead.fire ? 1 : positiveInt(env.MAX_CONTRACTORS_PER_LEAD, 1);
-  const matches = matchContractors(contractors, lead.trades, lead.address);
+  const { matches, heldBack } = await rankByReviews(
+    env,
+    matchContractors(contractors, lead.trades, lead.address),
+  );
   const chosen = matches.filter((m) => isEmail(m.contractor.email)).slice(0, limit);
 
   const from = env.FROM_EMAIL.trim();
@@ -168,13 +191,19 @@ async function handleLead(request, env, cors) {
       (sentTo.length > 0
         ? `Lead sent to ${sentTo.map((m) => displayName(m.contractor)).join(", ")} · ${lead.address}`
         : `Lead with no contractor yet · ${lead.address}`),
-    text: ownerEmail(lead, matches, sentTo),
+    text: ownerEmail(lead, matches, sentTo, heldBack),
   });
 
   if (!ownerOk && sentTo.length === 0) {
     // Nobody has the request, so let the app show its "try again".
     return error(502, "We couldn't send your request. Please try again.", cors);
   }
+
+  const shown = await Promise.all(
+    sentTo.map(async (m) =>
+      publicContractor(m.contractor, m.rating || (await loadRating(env, m.contractor.id))),
+    ),
+  );
 
   let homeownerOk = false;
   if (isEmail(lead.email) && (env.HOMEOWNER_CONFIRMATION || "").trim() !== "off") {
@@ -183,7 +212,7 @@ async function handleLead(request, env, cors) {
       to: [lead.email],
       reply_to: env.OWNER_EMAIL.trim(),
       subject: "We received your First Sign quote request",
-      text: homeownerEmail(lead, sentTo.length),
+      text: homeownerEmail(lead, sentTo.length, shown, sentTo),
     });
   }
 
@@ -194,7 +223,27 @@ async function handleLead(request, env, cors) {
     contractors_notified: sentTo.length,
     owner_notified: ownerOk,
     homeowner_confirmed: homeownerOk,
+    contractors: shown,
   };
+  if (sentTo.length > 0) {
+    // Lets this homeowner, and nobody else, rate who got their request.
+    const token = crypto.randomUUID();
+    try {
+      await env.LEADS.put(
+        `review-token:${token}`,
+        JSON.stringify({
+          lead_id: lead.id,
+          home: await shortHash(tokens(lead.address).join(" ")),
+          contractors: shown.map(({ id, name }) => ({ id, name })),
+          saves: 0,
+        }),
+        { expirationTtl: LEAD_RECORD_TTL_SECONDS },
+      );
+      result.review_token = token;
+    } catch (e) {
+      console.log("review token not saved", String(e));
+    }
+  }
 
   await env.LEADS.put(countKey, String(count + 1), {
     expirationTtl: 3 * 24 * 60 * 60,
@@ -218,7 +267,185 @@ async function handleLead(request, env, cors) {
     { expirationTtl: LEAD_RECORD_TTL_SECONDS },
   );
 
-  return json(200, result, cors);
+  // Google doesn't allow its ratings to be kept, so they are fetched now, for
+  // this answer only, and never stored.
+  const google = await Promise.all(
+    sentTo.map((m) => googleRating(env, m.contractor.googlePlaceId)),
+  );
+  return json(
+    200,
+    {
+      ...result,
+      contractors: shown.map((c, i) => (google[i] ? { ...c, google: google[i] } : c)),
+    },
+    cors,
+  );
+}
+
+// ── Reviews ────────────────────────────────────────────────────────────────
+
+/** Saves a homeowner's rating of a contractor who got their request. */
+async function handleReview(request, env, cors) {
+  if (missingSetup(env).length > 0) {
+    return error(503, "The lead server isn't set up yet.", cors);
+  }
+  const raw = await readLimited(request, MAX_LEAD_BYTES);
+  if (raw === null) return error(413, "The review is too long.", cors);
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return error(400, "The request wasn't valid JSON.", cors);
+  }
+  if (!body || typeof body !== "object") {
+    return error(400, "The request wasn't a review.", cors);
+  }
+
+  const token = String(body.review_token || "");
+  const known = /^[0-9a-f-]{36}$/.test(token)
+    ? await env.LEADS.get(`review-token:${token}`, "json")
+    : null;
+  const contractor =
+    known && known.contractors.find((c) => c.id === String(body.contractor_id || ""));
+  if (!contractor) {
+    return error(403, "You can only rate a contractor who got your request.", cors);
+  }
+  const stars = body.stars;
+  if (!Number.isInteger(stars) || stars < 1 || stars > 5) {
+    return error(400, "Please pick 1 to 5 stars.", cors);
+  }
+  if (body.job_done !== true) {
+    return error(400, "Please rate them after they've done the work.", cors);
+  }
+  if (known.saves >= MAX_REVIEW_SAVES) {
+    return error(429, "This review can't be changed any more.", cors);
+  }
+  const comment = String(body.comment || "").trim().slice(0, 1000);
+
+  // One review per property and contractor: a new one replaces the old.
+  const key = `${await reviewPrefix(contractor.id)}${known.home}`;
+  await env.LEADS.put(
+    key,
+    JSON.stringify({
+      contractor_id: contractor.id,
+      lead_id: known.lead_id,
+      stars,
+      comment,
+      at: new Date().toISOString(),
+    }),
+    { metadata: { stars } },
+  );
+  await env.LEADS.put(
+    `review-token:${token}`,
+    JSON.stringify({ ...known, saves: known.saves + 1 }),
+    { expirationTtl: LEAD_RECORD_TTL_SECONDS },
+  );
+  await sendEmail(env, {
+    from: env.FROM_EMAIL.trim(),
+    to: [env.OWNER_EMAIL.trim()],
+    subject: `Review: ${stars} of 5 for ${contractor.name}`,
+    text: [
+      `A homeowner rated ${contractor.name} ${stars} of 5.`,
+      "",
+      "COMMENT (only you see this)",
+      comment || "(none)",
+      "",
+      `Lead id: ${known.lead_id}`,
+      "If this review is fake, delete this key in Cloudflare KV:",
+      key,
+    ].join("\n"),
+  });
+  return json(200, { ok: true }, cors);
+}
+
+async function reviewPrefix(contractorId) {
+  return `review:${await shortHash(contractorId)}:`;
+}
+
+/** A contractor's First Sign reviews: { average, count }. */
+async function loadRating(env, contractorId) {
+  let found;
+  try {
+    found = await env.LEADS.list({ prefix: await reviewPrefix(contractorId) });
+  } catch (e) {
+    // A quote request matters more than its rating.
+    console.log("ratings unavailable", String(e));
+    return { average: null, count: 0 };
+  }
+  const stars = found.keys
+    .map((k) => k.metadata && k.metadata.stars)
+    .filter((n) => Number.isInteger(n));
+  if (stars.length === 0) return { average: null, count: 0 };
+  return {
+    average: stars.reduce((sum, n) => sum + n, 0) / stars.length,
+    count: stars.length,
+  };
+}
+
+/** Moves contractors with low reviews behind every other match. */
+async function rankByReviews(env, matches) {
+  const top = await Promise.all(
+    matches.slice(0, MAX_RATED_MATCHES).map(async (m) => ({
+      ...m,
+      rating: await loadRating(env, m.contractor.id),
+    })),
+  );
+  const low = (m) =>
+    m.rating.count >= MIN_RATINGS && m.rating.average < LOW_RATING;
+  const heldBack = top.filter(low);
+  return {
+    matches: [
+      ...top.filter((m) => !low(m)),
+      ...matches.slice(MAX_RATED_MATCHES),
+      ...heldBack,
+    ],
+    heldBack,
+  };
+}
+
+/** What a homeowner may see about a contractor. No email or phone. */
+function publicContractor(c, rating, today = new Date().toISOString().slice(0, 10)) {
+  const out = {
+    id: c.id,
+    name: displayName(c),
+    review_count: rating.count,
+  };
+  if (rating.count > 0) out.rating = Math.round(rating.average * 10) / 10;
+  // Shown only when the owner recorded the day they looked it up.
+  if (c.registrationNumber && c.registrationCheckedOn) {
+    out.registration = c.registrationNumber;
+    out.registration_checked_on = c.registrationCheckedOn;
+  }
+  if (c.insuranceValidUntil && c.insuranceValidUntil >= today) {
+    out.insurance_valid_until = c.insuranceValidUntil;
+  }
+  return out;
+}
+
+/** Live Google rating, or null when it's not set up or doesn't answer. */
+async function googleRating(env, placeId) {
+  const key = (env.GOOGLE_PLACES_API_KEY || "").trim();
+  if (key === "" || !placeId) return null;
+  try {
+    const res = await fetch(`https://places.googleapis.com/v1/places/${placeId}`, {
+      headers: {
+        "x-goog-api-key": key,
+        "x-goog-fieldmask": "rating,userRatingCount",
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) {
+      console.log("google rating failed", res.status);
+      return null;
+    }
+    const place = await res.json();
+    return typeof place.rating === "number" && place.userRatingCount > 0
+      ? { rating: place.rating, review_count: place.userRatingCount }
+      : null;
+  } catch (e) {
+    console.log("google rating failed", String(e));
+    return null;
+  }
 }
 
 /** Checks and trims a quote request from the app. */
@@ -294,10 +521,14 @@ function parseLead(body) {
   return { ok: true, lead };
 }
 
-async function leadFingerprint(lead) {
-  const data = new TextEncoder().encode(
+function leadFingerprint(lead) {
+  return shortHash(
     [lead.id, lead.email.toLowerCase(), lead.phone, lead.address].join("|"),
   );
+}
+
+async function shortHash(text) {
+  const data = new TextEncoder().encode(text);
   const hash = await crypto.subtle.digest("SHA-256", data);
   return [...new Uint8Array(hash)]
     .slice(0, 16)
@@ -403,6 +634,28 @@ function parseContractors(list) {
       return { ok: false, message: `Two contractors share the id ${id}.` };
     }
     ids.add(id);
+
+    const checks = {};
+    const registrationNumber = String(c.registrationNumber || "").trim().slice(0, 40);
+    if (registrationNumber !== "") checks.registrationNumber = registrationNumber;
+    for (const field of ["registrationCheckedOn", "insuranceValidUntil"]) {
+      const day = String(c[field] || "").trim();
+      if (day === "") continue;
+      if (!isDay(day)) {
+        return {
+          ok: false,
+          message: `${label}: write ${field} as a date like 2027-01-31.`,
+        };
+      }
+      checks[field] = day;
+    }
+    const placeId = String(c.googlePlaceId || "").trim();
+    if (placeId !== "") {
+      if (!/^[A-Za-z0-9_-]{10,300}$/.test(placeId)) {
+        return { ok: false, message: `${label}: googlePlaceId doesn't look right.` };
+      }
+      checks.googlePlaceId = placeId;
+    }
     out.push({
       id,
       name,
@@ -413,6 +666,7 @@ function parseContractors(list) {
       email,
       isActive: c.isActive !== false && c.active !== false,
       ...(c.foundingPilot === true && { foundingPilot: true }),
+      ...checks,
     });
   }
   return { ok: true, contractors: out };
@@ -579,13 +833,14 @@ function contractorEmail(lead, match) {
     `Matched on: ${match.matchedTrades.join(", ")}`,
     `Lead id: ${lead.id}`,
     "",
-    "Reply to this email to reach the homeowner.",
+    "Reply to this email to reach the homeowner. After the job, they can " +
+      "rate you in First Sign.",
     "",
     "First Sign",
   ].join("\n");
 }
 
-function ownerEmail(lead, matches, sentTo) {
+function ownerEmail(lead, matches, sentTo, heldBack = []) {
   const sent =
     sentTo.length > 0
       ? sentTo
@@ -617,13 +872,18 @@ function ownerEmail(lead, matches, sentTo) {
     "",
     `Trades: ${lead.trades.join(", ") || "(none)"}`,
     `Contractors that matched: ${matches.length}`,
+    ...heldBack.map(
+      (m) =>
+        `Moved to the back for low reviews: ${displayName(m.contractor)} ` +
+        `(${m.rating.average.toFixed(1)} of 5 from ${m.rating.count})`,
+    ),
     `Lead id: ${lead.id}`,
   ]
     .filter((line, i, all) => !(line === "" && all[i - 1] === ""))
     .join("\n");
 }
 
-function homeownerEmail(lead, contractorsNotified) {
+function homeownerEmail(lead, contractorsNotified, shown = [], sentTo = []) {
   const first = lead.name.trim().split(/\s+/)[0] || "there";
   const next =
     contractorsNotified > 0
@@ -635,6 +895,7 @@ function homeownerEmail(lead, contractorsNotified) {
     "",
     `We received your quote request for ${lead.address}. ${next}`,
     "",
+    ...shown.flatMap((c, i) => contractorLines(c, sentTo[i].contractor)),
     ...reportLines(lead),
     "",
     "First Sign is a photo screening, not a licensed inspection. Any " +
@@ -642,6 +903,37 @@ function homeownerEmail(lead, contractorsNotified) {
     "",
     "First Sign",
   ].join("\n");
+}
+
+/** Who got the request, for the homeowner's email. */
+function contractorLines(shown, contractor) {
+  const lines = [
+    "YOUR CONTRACTOR",
+    shown.name,
+    shown.review_count > 0
+      ? `First Sign homeowners: ${shown.rating.toFixed(1)} of 5 (${shown.review_count})`
+      : "First Sign homeowners: no reviews yet",
+    shown.registration
+      ? `Registration: ${shown.registration} (we looked it up on ${shown.registration_checked_on})`
+      : "Registration: not on file. Ask for it before you hire.",
+    shown.insurance_valid_until
+      ? `Insurance: certificate on file, valid until ${shown.insurance_valid_until}`
+      : "Insurance: not on file. Ask for proof before you hire.",
+  ];
+  if (contractor.googlePlaceId) {
+    lines.push(
+      "Google reviews: https://www.google.com/maps/search/?api=1&query=" +
+        `${encodeURIComponent(shown.name)}&query_place_id=${contractor.googlePlaceId}`,
+    );
+  }
+  lines.push(
+    "",
+    "Hiring them is your choice. First Sign doesn't guarantee their work.",
+    "After the job, you can rate them in First Sign: open Profile, then " +
+      "Your quote requests, on the device you used.",
+    "",
+  );
+  return lines;
 }
 
 /** The homeowner's answers about the fire. Empty on other leads. */
@@ -749,7 +1041,15 @@ function health(env) {
     service: "first-sign-leads",
     missing_setup: missingSetup(env),
     admin_token_set: Boolean((env.ADMIN_TOKEN || "").trim()),
+    google_reviews_set: Boolean((env.GOOGLE_PLACES_API_KEY || "").trim()),
   };
+}
+
+/** A real calendar day written YYYY-MM-DD. */
+function isDay(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const at = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(value);
 }
 
 function isEmail(value) {
@@ -817,5 +1117,6 @@ export const testing = {
   ownerEmail,
   homeownerEmail,
   fireOwnerLines,
+  publicContractor,
   isEmail,
 };

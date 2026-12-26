@@ -218,6 +218,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
                 const SizedBox(height: 12),
                 _LinkCard(
+                  icon: Icons.star_outline_rounded,
+                  title: 'Your quote requests',
+                  subtitle: 'See who got each one, and rate them after the job.',
+                  mist: false,
+                  onTap: () => Navigator.of(context).pushNamed('/my-requests'),
+                ),
+                const SizedBox(height: 12),
+                _LinkCard(
                   icon: Icons.handyman_outlined,
                   title: 'Contractor tools',
                   subtitle: 'Leads, notes and report branding, for contractors.',
