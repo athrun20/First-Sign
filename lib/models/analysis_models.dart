@@ -328,6 +328,53 @@ class AnalysisIssue {
     return null;
   }
 
+  /// Short names for the standard finding titles, for tight places such as
+  /// the saved-report card. The full title stays on the report itself.
+  static const _shortTitles = {
+    'missing / damaged shingles': 'Damaged shingles',
+    'roof surface wear / possible impact': 'Possible roof damage',
+    'roof surface wear': 'Roof wear',
+    'shingle granule loss & aging': 'Aging shingles',
+    'missing / broken roof tiles or panels': 'Broken roof tiles or panels',
+    'chimney & step-flashing check': 'Chimney and flashing check',
+    'possible gutter overflow': 'Possible gutter overflow',
+    'drainage check': 'Drainage check',
+    'water may be dumping near foundation': 'Water near the foundation',
+    'eave, fascia & soffit review': 'Eaves and fascia check',
+    'fascia / soffit moisture risk': 'Fascia or soffit moisture',
+    'foundation crack / settlement signs': 'Foundation cracks',
+    'foundation & grade review': 'Foundation check',
+    'peeling / failing exterior paint': 'Peeling paint',
+    'paint film aging': 'Aging paint',
+    'cracked / damaged siding': 'Damaged siding',
+    'mismatched / patched siding': 'Patched siding',
+    'siding condition review': 'Siding check',
+    'moisture staining on cladding': 'Water stains on walls',
+    'exterior wiring / surface cables': 'Loose outside wiring',
+    'heavy exterior wiring / cable clutter': 'Cable clutter',
+    'window seal / flashing concern': 'Window seal problem',
+    'window & opening inspection': 'Window or door check',
+    'broken / damaged window glass': 'Broken window glass',
+    'fire / smoke damage': 'Fire damage',
+    'metal corrosion / rust staining': 'Rust on metal parts',
+    'vegetation encroaching on structure': 'Plants touching the house',
+    'landscape clearance recommended': 'Plants close to the house',
+    'limited visibility — closer photo needed': 'Closer photo needed',
+    'general exterior condition scan': 'Minor exterior concern',
+    'surface distress detected': 'Surface wear',
+  };
+
+  /// [homeownerTitle] in a few words. Keeps its "Possible" when it has one.
+  String get shortTitle {
+    final long = homeownerTitle;
+    if (isPossibleFireOnly) return long;
+    final short = _shortTitles[title.trim().toLowerCase()];
+    if (short == null) return long;
+    return long.startsWith('Possible ') && !short.startsWith('Possible ')
+        ? 'Possible ${short[0].toLowerCase()}${short.substring(1)}'
+        : short;
+  }
+
   /// Compact location for cards — secondary to the title.
   String get shortLocation {
     final loc = location.trim();
@@ -2038,6 +2085,18 @@ class AnalysisReport {
       return 'Attention is warranted on this $engine pass ($coverage). One or more items should move up the priority list before the next season.';
     }
     return 'Multiple screening concerns are pulling the score down ($engine, $coverage). Focus on high-severity items first, then verify with a pro.';
+  }
+
+  /// A few words that name this report in a list: its top finding.
+  String get shortTitle {
+    final top = topPriorityIssue;
+    if (top != null) return top.shortTitle;
+    final label = conditionLabel.toLowerCase();
+    if (label.contains('insufficient exterior')) {
+      return 'No clear exterior photos';
+    }
+    if (label.contains('limited visibility')) return 'Closer photo needed';
+    return 'No findings flagged';
   }
 
   /// One word for the result, by score, but never calmer than the findings:
