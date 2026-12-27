@@ -37,7 +37,9 @@ Each invitee payload includes homeowner contact, score, condition, top findings,
 
 Matching rules (same as `matchContractors`): active only, trade overlap with top findings, service area empty (national) or city/ZIP overlap with property address. No match → no extra email.
 
-Add invitees in-app: **Pro tools → Invite network**.
+Add invitees in-app: **Pro tools → Invite network**. The tools are hidden unless
+`formspree.env.json` has `"CONTRACTOR_TOOLS": "true"`. The website build leaves
+them out.
 
 ## 3. Configure the app (local file — recommended)
 

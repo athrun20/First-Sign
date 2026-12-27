@@ -77,6 +77,9 @@ abstract final class PrivacyCopy {
             'address, score, type of work and any fire date, but not your '
             'name, phone or email. Your '
             'photos and full report are not sent.\n'
+            '• To stop spam, our server counts requests from each internet '
+            'connection and email address, using scrambled codes that it '
+            'deletes within about two days.\n'
             '• If you rate a contractor, we send your stars and comment to our '
             'server and keep them without your name. Homeowners see only the '
             'average. Our team reads the comments.'
@@ -204,7 +207,8 @@ This is an AI exterior screening tool — not a licensed home inspection, apprai
   static const quoteSavedLocalBody =
       'Your details are saved on this device as a contractor lead. '
       'If email is not set up in this build (or the send failed), share your PDF '
-      'from the report, or open Pro tools to follow up from this phone/browser.';
+      'from the report, or find your request in Profile, under Your quote '
+      'requests.';
 
   /// PDF closing line.
   static const pdfShareNote =

@@ -13,7 +13,9 @@ class BrandingStore {
   static const _nameKey = 'pillar_branding_name';
   static const _logoKey = 'pillar_branding_logo_b64';
 
-  String companyName = 'Atlanta Construction Pros';
+  /// The contractor's own company. Empty until they set one, and then the PDF
+  /// carries First Sign's name.
+  String companyName = '';
   Uint8List? logoBytes;
   bool _loaded = false;
 
@@ -24,7 +26,7 @@ class BrandingStore {
     if (_loaded) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      companyName = prefs.getString(_nameKey) ?? 'Atlanta Construction Pros';
+      companyName = prefs.getString(_nameKey) ?? '';
       final b64 = prefs.getString(_logoKey);
       if (b64 != null && b64.isNotEmpty) {
         logoBytes = base64Decode(b64);
@@ -37,9 +39,7 @@ class BrandingStore {
   }
 
   Future<void> save({required String companyName, Uint8List? logoBytes}) async {
-    this.companyName = companyName.trim().isEmpty
-        ? 'Atlanta Construction Pros'
-        : companyName.trim();
+    this.companyName = companyName.trim();
     this.logoBytes = (logoBytes == null || logoBytes.isEmpty)
         ? null
         : Uint8List.fromList(logoBytes);

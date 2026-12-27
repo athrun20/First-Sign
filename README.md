@@ -14,7 +14,7 @@ AI-assisted **home exterior screening** for homeowners — guided photos, findin
 - **Share / download PDF** (branding logo supported)  
 - **Demo Mode** — sample home walkthrough without a camera  
 - **Report history**, resume incomplete capture, score history  
-- **Local contractor tools** — leads, notes, branding  
+- **Local contractor tools** — leads, notes, branding (hidden unless built with `CONTRACTOR_TOOLS=true`)  
 - **Hardened storage** — photo blobs in Hive (IndexedDB on web), not base64 in SharedPreferences  
 
 ## Requirements

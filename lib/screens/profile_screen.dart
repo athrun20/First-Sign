@@ -3,6 +3,7 @@ import 'dart:async' show unawaited;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../config/app_config.dart';
 import '../legal/privacy_copy.dart';
 import '../services/local_data_reset.dart';
 import '../services/profile_store.dart';
@@ -224,14 +225,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   mist: false,
                   onTap: () => Navigator.of(context).pushNamed('/my-requests'),
                 ),
-                const SizedBox(height: 12),
-                _LinkCard(
-                  icon: Icons.handyman_outlined,
-                  title: 'Contractor tools',
-                  subtitle: 'Leads, notes and report branding, for contractors.',
-                  mist: false,
-                  onTap: () => Navigator.of(context).pushNamed('/contractors'),
-                ),
+                if (AppConfig.contractorTools) ...[
+                  const SizedBox(height: 12),
+                  _LinkCard(
+                    icon: Icons.handyman_outlined,
+                    title: 'Contractor tools',
+                    subtitle: 'Leads, notes and report branding, for contractors.',
+                    mist: false,
+                    onTap: () => Navigator.of(context).pushNamed('/contractors'),
+                  ),
+                ],
 
                 const SizedBox(height: 28),
                 AppLux.sectionHeader('Contact details'),

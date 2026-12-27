@@ -540,7 +540,7 @@ void main() {
         'Test Owner',
         '5551234567',
         'test@example.com',
-        '1 Test St, Totowa, NJ',
+        '1 Test St, Totowa, NJ 07512',
       ].indexed) {
         await tester.ensureVisible(fields.at(i));
         await tester.enterText(fields.at(i), text);

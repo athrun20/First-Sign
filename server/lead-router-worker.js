@@ -28,6 +28,8 @@
 //   MAX_LEADS_PER_DAY         Leads accepted per day. Default 30, which
 //                             keeps a busy day inside Resend's free 100
 //                             emails a day (up to 3 emails per lead).
+//   MAX_LEADS_PER_VISITOR     Requests a day from one internet connection, and
+//                             for one email address. Default 5.
 //   HOMEOWNER_CONFIRMATION    "off" to skip the homeowner's email.
 //   GOOGLE_PLACES_API_KEY     (Secret) shows a contractor's live Google rating
 //                             to the homeowner. Needs googlePlaceId on the
@@ -150,16 +152,8 @@ async function handleLead(request, env, cors) {
     return json(200, { ...previous.result, duplicate: true }, cors);
   }
 
-  const today = new Date().toISOString().slice(0, 10);
-  const countKey = `count:${today}`;
-  const count = Number((await env.LEADS.get(countKey)) || "0");
-  if (count >= positiveInt(env.MAX_LEADS_PER_DAY, 30)) {
-    return error(
-      429,
-      "We've had a lot of requests today. Please try again tomorrow.",
-      cors,
-    );
-  }
+  const limits = await takeLimits(request, env, lead);
+  if (limits.refused) return error(429, limits.refused, cors);
 
   const contractors = await loadContractors(env);
   const limit = lead.fire ? 1 : positiveInt(env.MAX_CONTRACTORS_PER_LEAD, 1);
@@ -199,6 +193,7 @@ async function handleLead(request, env, cors) {
 
   if (!ownerOk && sentTo.length === 0) {
     // Nobody has the request, so let the app show its "try again".
+    limits.giveBack();
     return error(502, "We couldn't send your request. Please try again.", cors);
   }
 
@@ -248,10 +243,21 @@ async function handleLead(request, env, cors) {
     }
   }
 
-  await env.LEADS.put(countKey, String(count + 1), {
-    expirationTtl: 3 * 24 * 60 * 60,
-  });
-  await env.LEADS.put(
+  await limits.save();
+  if (limits.lastOfDay) {
+    await sendEmail(env, {
+      from,
+      to: [env.OWNER_EMAIL.trim()],
+      subject: "First Sign reached its request limit for today",
+      text:
+        "That was the last quote request First Sign takes today. Homeowners " +
+        "are asked to try again tomorrow.\n\nIf the requests are real, raise " +
+        "MAX_LEADS_PER_DAY on the lead server. Each one can send 3 emails, so " +
+        "check your Resend plan first.",
+    });
+  }
+  await putQuietly(
+    env,
     leadKey,
     JSON.stringify({
       received_at: new Date().toISOString(),
@@ -283,6 +289,85 @@ async function handleLead(request, env, cors) {
     },
     cors,
   );
+}
+
+// ── Limits ─────────────────────────────────────────────────────────────────
+
+// KV can take a while to show a new count, so this worker also counts in
+// memory. That catches most bursts; it isn't a hard lock.
+const inMemory = new Map();
+
+/**
+ * Counts this request against the daily limits: everyone together, one
+ * internet connection, and one email address.
+ */
+async function takeLimits(request, env, lead) {
+  const today = new Date().toISOString().slice(0, 10);
+  for (const key of inMemory.keys()) {
+    if (!key.includes(today)) inMemory.delete(key);
+  }
+  const perVisitor = positiveInt(env.MAX_LEADS_PER_VISITOR, 5);
+  const perDay = positiveInt(env.MAX_LEADS_PER_DAY, 30);
+  const tooMany = "You've sent several requests today. Please try again tomorrow.";
+  const limits = [
+    {
+      key: `count:${today}`,
+      max: perDay,
+      message: "We've had a lot of requests today. Please try again tomorrow.",
+    },
+  ];
+  const ip = visitorAddress(request);
+  if (ip) {
+    // Mixed with a secret, so the stored key can't be turned back into the
+    // address.
+    const id = await shortHash(`${env.RESEND_API_KEY}|${ip}`);
+    limits.push({ key: `visitor:${today}:${id}`, max: perVisitor, message: tooMany });
+  }
+  if (lead.email) {
+    const id = await shortHash(`${env.RESEND_API_KEY}|${lead.email.toLowerCase()}`);
+    limits.push({ key: `email:${today}:${id}`, max: perVisitor, message: tooMany });
+  }
+  const stored = await Promise.all(limits.map((l) => env.LEADS.get(l.key)));
+  // Nothing waits between the check and the count below.
+  limits.forEach((l, i) => {
+    l.used = Math.max(Number(stored[i] || "0"), inMemory.get(l.key) || 0);
+  });
+  const full = limits.find((l) => l.used >= l.max);
+  if (full) return { refused: full.message };
+  for (const l of limits) inMemory.set(l.key, l.used + 1);
+  return {
+    lastOfDay: limits[0].used + 1 === perDay,
+    giveBack() {
+      for (const l of limits) inMemory.set(l.key, inMemory.get(l.key) - 1);
+    },
+    async save() {
+      for (const l of limits) {
+        await putQuietly(env, l.key, String(l.used + 1), {
+          expirationTtl: 2 * 24 * 60 * 60,
+        });
+      }
+    },
+  };
+}
+
+/** The visitor's internet address. Homes get a whole IPv6 /64 block. */
+function visitorAddress(request) {
+  const ip = (request.headers.get("cf-connecting-ip") || "").trim().toLowerCase();
+  if (!ip.includes(":")) return ip;
+  const [head, tail] = ip.split("::");
+  const left = head.split(":");
+  const right = tail ? tail.split(":") : [];
+  const gap = ip.includes("::") ? Array(Math.max(0, 8 - left.length - right.length)).fill("0") : [];
+  return [...left, ...gap, ...right].slice(0, 4).join(":");
+}
+
+/** Saves a record. The emails already went out, so a failure is only logged. */
+async function putQuietly(env, key, value, options) {
+  try {
+    await env.LEADS.put(key, value, options);
+  } catch (e) {
+    console.log("not saved", key.split(":")[0], String(e));
+  }
 }
 
 // ── Reviews ────────────────────────────────────────────────────────────────
@@ -473,12 +558,15 @@ function parseLead(body) {
     if (v === undefined || v === null) return "";
     return String(v).trim().slice(0, max);
   };
+  // These go into email subjects, which can't hold a line break.
+  const line = (key, max) =>
+    str(key, max).replace(/\s*,?\s*[\r\n]+\s*/g, ", ").replace(/\s+/g, " ");
   const lead = {
     id: str("lead_id", 100),
-    name: str("name", 120),
-    phone: str("phone", 40),
+    name: line("name", 120),
+    phone: line("phone", 40),
     email: str("email", 200),
-    address: str("property_address", 300),
+    address: line("property_address", 300),
     preferredContact: str("preferred_contact", 80),
     notes: str("homeowner_notes", 2000),
     score: Number.isFinite(Number(body.report_score))
@@ -593,6 +681,11 @@ async function handleContractors(request, env, cors) {
       ok: true,
       saved: parsed.contractors.length,
       active: parsed.contractors.filter((c) => c.isActive).length,
+      area_warnings: parsed.contractors.flatMap((c) =>
+        c.serviceAreas
+          .filter((a) => areaProblem(a) !== null)
+          .map((a) => `${displayName(c)}: "${a}" won't match: ${areaProblem(a)}`),
+      ),
       no_leads_yet: parsed.contractors
         .filter((c) => c.isActive && missingChecks(c).length > 0)
         .map((c) => `${displayName(c)}: no ${missingChecks(c).join(" or ")} on file`),
@@ -695,7 +788,9 @@ async function loadContractors(env) {
   return Array.isArray(list) ? list : [];
 }
 
-// ── Matching (same rules as lib/services/contractor_matching.dart) ─────────
+// ── Matching ───────────────────────────────────────────────────────────────
+// Trades and ranking follow lib/services/contractor_matching.dart. Service
+// areas are read more fully here: states, NJ counties, and not street names.
 
 /** Same as ContractorTrade.normalize in the app. */
 function normalizeTrade(raw) {
@@ -786,28 +881,6 @@ function matchContractors(contractors, trades, address) {
   return matches;
 }
 
-/**
- * Whole-word overlap between service areas and an address. A 5-digit ZIP
- * matches as a whole token. Otherwise every word of 3+ letters in the area
- * must appear in the address, so "New York" doesn't match "Newark".
- */
-function serviceAreaOverlapsAddress(areas, address) {
-  const addressTokens = new Set(tokens(address));
-  if (addressTokens.size === 0) return false;
-  for (const raw of areas) {
-    const areaTokens = tokens(String(raw));
-    if (areaTokens.length === 0) continue;
-    if (areaTokens.some((t) => isZip(t) && addressTokens.has(t))) return true;
-    const words = areaTokens.filter(
-      (t) => !isZip(t) && !/^\d+$/.test(t) && t.length >= 3,
-    );
-    if (words.length > 0 && words.every((w) => addressTokens.has(w))) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function tokens(text) {
   return text
     .toLowerCase()
@@ -816,8 +889,270 @@ function tokens(text) {
     .filter((t) => t !== "");
 }
 
-function isZip(t) {
-  return /^\d{5}$/.test(t) || /^\d{9}$/.test(t);
+// ── Places ─────────────────────────────────────────────────────────────────
+
+/** State code: [name, the first three digits of its ZIP codes]. */
+const STATES = {
+  AK: ["alaska", "995-999"],
+  AL: ["alabama", "350-369"],
+  AR: ["arkansas", "716-729"],
+  AZ: ["arizona", "850-865"],
+  CA: ["california", "900-961"],
+  CO: ["colorado", "800-816"],
+  CT: ["connecticut", "060-069"],
+  DC: ["district of columbia", "200 202-205"],
+  DE: ["delaware", "197-199"],
+  FL: ["florida", "320-339 341-349"],
+  GA: ["georgia", "300-319 398-399"],
+  HI: ["hawaii", "967-968"],
+  IA: ["iowa", "500-528"],
+  ID: ["idaho", "832-838"],
+  IL: ["illinois", "600-629"],
+  IN: ["indiana", "460-479"],
+  KS: ["kansas", "660-679"],
+  KY: ["kentucky", "400-427"],
+  LA: ["louisiana", "700-714"],
+  MA: ["massachusetts", "010-027 055"],
+  MD: ["maryland", "206-212 214-219"],
+  ME: ["maine", "039-049"],
+  MI: ["michigan", "480-499"],
+  MN: ["minnesota", "550-567"],
+  MO: ["missouri", "630-658"],
+  MS: ["mississippi", "386-397"],
+  MT: ["montana", "590-599"],
+  NC: ["north carolina", "270-289"],
+  ND: ["north dakota", "580-588"],
+  NE: ["nebraska", "680-693"],
+  NH: ["new hampshire", "030-038"],
+  NJ: ["new jersey", "070-089"],
+  NM: ["new mexico", "870-884"],
+  NV: ["nevada", "889-898"],
+  NY: ["new york", "005 100-149"],
+  OH: ["ohio", "430-459"],
+  OK: ["oklahoma", "730-732 734-749"],
+  OR: ["oregon", "970-979"],
+  PA: ["pennsylvania", "150-196"],
+  RI: ["rhode island", "028-029"],
+  SC: ["south carolina", "290-299"],
+  SD: ["south dakota", "570-577"],
+  TN: ["tennessee", "370-385"],
+  TX: ["texas", "733 750-799 885"],
+  UT: ["utah", "840-847"],
+  VA: ["virginia", "201 220-246"],
+  VT: ["vermont", "050-054 056-059"],
+  WA: ["washington", "980-994"],
+  WI: ["wisconsin", "530-549"],
+  WV: ["west virginia", "247-268"],
+  WY: ["wyoming", "820-831"],
+};
+
+/** ZIP codes by New Jersey county, from the public `zipcodes` data set. */
+const NJ_COUNTIES = {
+  "atlantic":
+    "08037 08201 08203 08205 08213 08215 08217 08220-08221 08225 " +
+    "08231-08232 08234 08240-08241 08244 08310 08317 08319 08326 08330 " +
+    "08340-08342 08346 08350 08401-08406",
+  "bergen":
+    "07010 07020 07022 07024 07026 07031 07057 07070-07075 07401 07407 " +
+    "07410 07417 07423 07430 07432 07436 07446 07450-07452 07458 07463 " +
+    "07481 07495 07601-07608 07620-07621 07624 07626-07628 07630-07632 " +
+    "07640-07650 07652-07653 07656-07657 07660-07663 07666 07670 " +
+    "07675-07677 07699",
+  "burlington":
+    "08010-08011 08015-08016 08019 08022 08036 08041-08042 08046 08048 " +
+    "08052-08055 08057 08060 08064-08065 08068 08073 08075-08077 08088 " +
+    "08224 08505 08511 08515 08518 08554 08562 08640-08641",
+  "camden":
+    "08002-08004 08007 08009 08012 08018 08021 08026 08029-08031 " +
+    "08033-08035 08043 08045 08049 08059 08078 08081 08083-08084 08089 " +
+    "08091 08095 08099 08101-08110",
+  "cape may":
+    "08202 08204 08210 08212 08214 08218-08219 08223 08226 08230 " +
+    "08242-08243 08245-08248 08250-08252 08260 08270",
+  "cumberland":
+    "08302 08311 08313-08316 08320-08321 08323-08324 08327 08329 08332 " +
+    "08345 08348-08349 08352-08353 08360-08362",
+  "essex":
+    "07003-07004 07006-07007 07009 07017-07019 07021 07028 07039-07044 " +
+    "07050-07052 07068 07078-07079 07101-07112 07114 07175 07182 07184 " +
+    "07188-07189 07191-07195 07198-07199",
+  "gloucester":
+    "08014 08020 08025 08027-08028 08032 08039 08051 08056 08061-08063 " +
+    "08066 08071 08074 08080 08085-08086 08090 08093-08094 08096-08097 " +
+    "08312 08322 08328 08343-08344",
+  "hudson":
+    "07002 07029-07030 07032 07047 07086-07087 07093-07094 07096-07097 " +
+    "07099 07302-07311 07395 07399",
+  "hunterdon":
+    "07830 07979 08530 08551 08556-08557 08559 08801-08804 08809 08822 " +
+    "08825-08827 08829 08833-08834 08848 08858 08867-08868 08870 08885 " +
+    "08887-08889",
+  "mercer":
+    "08512 08520 08525 08534 08540-08544 08550 08560-08561 08601-08611 " +
+    "08618-08620 08625 08628-08629 08638 08645-08648 08650 08666 " +
+    "08690-08691 08695",
+  "middlesex":
+    "07001 07008 07064 07067 07077 07080 07095 08536 08810 08812 " +
+    "08816-08818 08820 08824 08828 08830-08832 08837 08840 08846 08850 " +
+    "08852 08854-08855 08857 08859 08861-08863 08871-08872 08879 08882 " +
+    "08884 08899 08901-08906 08922 08933 08988-08989",
+  "monmouth":
+    "07701-07704 07709-07712 07715-07724 07726-07728 07730-07735 " +
+    "07737-07740 07746-07748 07750-07758 07760 07762-07765 07799 08501 " +
+    "08510 08514 08526 08535 08555 08720 08730 08736 08750",
+  "morris":
+    "07005 07034-07035 07045-07046 07054 07058 07082 07405 07438 07440 " +
+    "07444 07457 07801-07803 07806 07828 07834 07836 07842 07845 07847 " +
+    "07849-07850 07852-07853 07856-07857 07866 07869-07870 07876 07878 " +
+    "07885 07926-07928 07930 07932-07933 07935-07936 07940 07945-07946 " +
+    "07950 07960-07963 07970 07976 07980-07981 07983 07999",
+  "ocean":
+    "08005-08006 08008 08050 08087 08092 08527 08533 08701 08721-08724 " +
+    "08731-08735 08738-08742 08751-08759",
+  "passaic":
+    "07011-07015 07055 07403 07420-07421 07424 07435 07442 07456 07465 " +
+    "07470 07474 07477 07480 07501-07514 07522 07524 07533 07538 " +
+    "07543-07544",
+  "salem":
+    "08001 08023 08038 08067 08069-08070 08072 08079 08098 08318 08347",
+  "somerset":
+    "07059 07069 07920-07921 07924 07931 07934 07938-07939 07977-07978 " +
+    "08502 08504 08528 08553 08558 08805 08807 08821 08823 08835-08836 " +
+    "08844 08853 08869 08873 08875-08876 08880 08890",
+  "sussex":
+    "07416 07418-07419 07422 07428 07439 07460-07462 07821-07822 " +
+    "07826-07827 07837 07839 07843 07848 07851 07855 07860 07871 " +
+    "07874-07875 07877 07879 07881 07890",
+  "union":
+    "07016 07023 07027 07033 07036 07060-07063 07065-07066 07076 07081 " +
+    "07083 07088 07090-07092 07201-07208 07901-07902 07922 07974",
+  "warren":
+    "07820 07823 07825 07829 07831-07833 07838 07840 07844 07846 07863 " +
+    "07865 07880 07882 08808 08865 08886",
+};
+
+const STREET_WORDS = new Set(
+  ("st street ave avenue av rd road dr drive ln lane blvd boulevard ct court " +
+    "pl place ter terrace way pkwy parkway hwy highway cir circle sq square " +
+    "tpke turnpike pike trl trail").split(" "),
+);
+
+/** True when [number] is in a list like "07001 07003-07004". */
+function inRanges(number, ranges) {
+  return ranges.split(" ").some((r) => {
+    const [from, to = from] = r.split("-");
+    return number >= from && number <= to;
+  });
+}
+
+function stateOfZip(zip) {
+  const found = Object.entries(STATES).find(([, [, zips]]) =>
+    inRanges(zip.slice(0, 3), zips),
+  );
+  return found ? found[0] : null;
+}
+
+/** Splits a state off the end: "union new jersey" is ["union"] and NJ. */
+function splitState(words) {
+  const text = words.join(" ");
+  // Longest names first, so "west virginia" isn't read as "virginia".
+  const byName = Object.entries(STATES).sort((a, b) => b[1][0].length - a[1][0].length);
+  for (const [code, [name]] of byName) {
+    if (text === name || text.endsWith(` ${name}`)) {
+      return { words: words.slice(0, words.length - name.split(" ").length), state: code };
+    }
+  }
+  const last = (words[words.length - 1] || "").toUpperCase();
+  return STATES[last]
+    ? { words: words.slice(0, -1), state: last }
+    : { words, state: null };
+}
+
+/** The ZIP, state and town words of an address, without its street name. */
+function readAddress(address) {
+  const all = tokens(address);
+  // A five-digit first word is a house number.
+  const zip = all.filter((t, i) => i > 0 && /^\d{5}$/.test(t)).pop() || null;
+  const words = [];
+  for (const part of String(address).split(/[,\n]/)) {
+    let t = tokens(part).filter((w) => w !== zip);
+    if (/^\d/.test(t[0] || "")) {
+      // "12 Clifton Ave Newark" is in Newark, not in Clifton.
+      const end = t.findIndex((w, i) => i > 1 && STREET_WORDS.has(w));
+      if (end > 0) t = t.slice(end + 1);
+    }
+    words.push(...t);
+  }
+  const split = splitState(words.filter((w) => !/^\d+$/.test(w)));
+  return {
+    zip,
+    state: (zip && stateOfZip(zip)) || split.state,
+    words: new Set(words),
+  };
+}
+
+function readArea(area) {
+  const all = tokens(String(area));
+  const words = all.filter((t) => !/^\d+$/.test(t));
+  if (words[0] === "all" && words[1] === "of") words.splice(0, 2);
+  if (words[0] === "statewide") words.shift();
+  const { words: rest, state } = splitState(words);
+  return {
+    zips: all.filter((t) => /^\d{5}$/.test(t)),
+    words: rest,
+    state,
+    county:
+      rest.length > 1 && rest[rest.length - 1] === "county"
+        ? rest.slice(0, -1).join(" ")
+        : null,
+  };
+}
+
+/**
+ * Whether any service area covers the address. An area can be a ZIP code, a
+ * town, a state ("NJ") or a New Jersey county ("Passaic County").
+ */
+function serviceAreaOverlapsAddress(areas, address) {
+  const at = readAddress(address);
+  const hasWords = (words) => {
+    const long = words.filter((w) => w.length >= 3);
+    return long.length > 0 && long.every((w) => at.words.has(w));
+  };
+  return areas.some((raw) => {
+    const area = readArea(raw);
+    if (at.zip && area.zips.includes(at.zip)) return true;
+    if (area.state && at.state && area.state !== at.state) {
+      // "Washington" is a state and also a town in New Jersey.
+      return area.words.length === 0 && hasWords(tokens(String(raw)));
+    }
+    if (area.words.length === 0) {
+      return area.zips.length === 0 && area.state !== null && area.state === at.state;
+    }
+    if (area.county && NJ_COUNTIES[area.county] && at.zip) {
+      return inRanges(at.zip, NJ_COUNTIES[area.county]);
+    }
+    return hasWords(area.words);
+  });
+}
+
+/** Why an area can't match any address, or null when it looks fine. */
+function areaProblem(raw) {
+  const area = readArea(raw);
+  if (area.zips.length > 0) return null;
+  const text = tokens(String(raw)).join(" ");
+  if (/^\d+$/.test(text)) return "a ZIP code needs 5 digits";
+  if (area.county) {
+    return NJ_COUNTIES[area.county] && (!area.state || area.state === "NJ")
+      ? null
+      : "only New Jersey counties are known. Use towns or ZIP codes";
+  }
+  if (
+    /\b(north|south|central|northern|southern|east|west|eastern|western) (new )?jersey\b/.test(text) ||
+    /\b(area|region|metro|tristate|tri state|miles?|radius|nationwide|anywhere|everywhere|surrounding|nearby)\b/.test(text)
+  ) {
+    return "too vague to match an address. Use a state, county, towns or ZIP codes";
+  }
+  return null;
 }
 
 // ── Emails ─────────────────────────────────────────────────────────────────
@@ -908,8 +1243,13 @@ function ownerEmail(lead, matches, sentTo, heldBack = [], unchecked = []) {
     .join("\n");
 }
 
+/**
+ * Anyone can type a stranger's email into the form, so this email repeats
+ * nothing they typed except a plain first name.
+ */
 function homeownerEmail(lead, contractorsNotified, shown = [], sentTo = []) {
-  const first = lead.name.trim().split(/\s+/)[0] || "there";
+  const typed = lead.name.trim().split(/\s+/)[0];
+  const first = /^[\p{L}'’-]{1,30}$/u.test(typed) ? typed : "there";
   const next =
     contractorsNotified > 0
       ? "We sent it to a local contractor who may contact you using the " +
@@ -918,10 +1258,13 @@ function homeownerEmail(lead, contractorsNotified, shown = [], sentTo = []) {
   return [
     `Hi ${first},`,
     "",
-    `We received your quote request for ${lead.address}. ${next}`,
+    `We received your quote request. ${next}`,
     "",
     ...shown.flatMap((c, i) => contractorLines(c, sentTo[i].contractor)),
-    ...reportLines(lead),
+    "Your report is saved in First Sign, on the device you used.",
+    "",
+    "Didn't ask for this? Someone may have typed your email by mistake. " +
+      "Reply to let us know.",
     "",
     "First Sign is a photo screening, not a licensed inspection. Any " +
       "dollar amounts are a planning range, not a bid.",
@@ -1029,7 +1372,10 @@ function reportLines(lead) {
 
 /** Sends one plain-text email through Resend. Returns true on success. */
 async function sendEmail(env, message) {
-  const payload = { ...message };
+  const payload = {
+    ...message,
+    subject: message.subject.replace(/[\r\n]+/g, " "),
+  };
   if (!payload.reply_to) delete payload.reply_to;
   try {
     const res = await fetch(RESEND_API, {
@@ -1138,6 +1484,9 @@ export const testing = {
   normalizeTrade,
   matchContractors,
   serviceAreaOverlapsAddress,
+  areaProblem,
+  visitorAddress,
+  forgetLimits: () => inMemory.clear(),
   contractorEmail,
   ownerEmail,
   homeownerEmail,

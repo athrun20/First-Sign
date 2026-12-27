@@ -586,7 +586,7 @@ For each finding, give box_2d: a rough box around the damage in the photo named 
 
 Give a typical United States repair cost range in whole dollars for each finding (cost_low and cost_high), or 0 and 0 when it cannot be priced from photos.
 
-If none of the photos show the outside of a house, set shows_home_exterior to false and return no findings. A healthy house should get no findings; do not invent minor ones to fill the list. Report each kind of problem once, on the photo that shows it best.''';
+If none of the photos show the outside of a house, set shows_home_exterior to false and return no findings. A close-up of a wall, roof, window, gutter or foundation counts as the outside of a house. A healthy house should get no findings; do not invent minor ones to fill the list. Report each kind of problem once, on the photo that shows it best.''';
   }
 
   static String _userInstruction(int count) =>

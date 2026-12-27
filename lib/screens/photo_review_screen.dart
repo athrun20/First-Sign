@@ -107,6 +107,8 @@ class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
       // No report and nothing saved: the photos and draft stay so the
       // homeowner can run the same scan again.
       _showError(runId, e.userMessage);
+    } on NoHomeInPhotosException catch (e) {
+      _showError(runId, e.userMessage);
     } on StorageFullException catch (e) {
       _showError(runId, e.userMessage);
     } catch (e) {
@@ -171,7 +173,7 @@ class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'The check didn’t finish',
+                  'No result yet',
                   style: GoogleFonts.inter(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,

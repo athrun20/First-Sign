@@ -1446,11 +1446,16 @@ class ExteriorAnalysisService {
       imageBytes.add(await photo.file.readAsBytes());
     }
 
-    return analyzeImageBytes(
+    final report = await analyzeImageBytes(
       imageBytes,
       capturePhotos: photos,
       onStage: onStage,
     );
+    // A score here would read as "your house is fine".
+    if (report.showsNoHome) {
+      throw NoHomeInPhotosException(singlePhoto: photos.length == 1);
+    }
+    return report;
   }
 
   /// Pixel-pipeline analysis from raw image bytes (calibration + tests).
@@ -10060,6 +10065,24 @@ class _ImageFeatures {
       hashSeed: list.fold<int>(0, (a, f) => a ^ f.hashSeed),
     );
   }
+}
+
+/// None of the photos show the outside of a house, so there is nothing to
+/// score. The scan stops here and nothing is saved.
+class NoHomeInPhotosException implements Exception {
+  const NoHomeInPhotosException({required this.singlePhoto});
+
+  final bool singlePhoto;
+
+  /// What the homeowner reads.
+  String get userMessage => singlePhoto
+      ? 'This photo doesn\u2019t seem to show the outside of a house, so there '
+            'is no score. Go back and use a daytime photo of the house.'
+      : 'These photos don\u2019t seem to show the outside of a house, so there '
+            'is no score. Go back and use daytime photos of the house.';
+
+  @override
+  String toString() => userMessage;
 }
 
 /// The AI photo check was turned on but couldn't run (busy, down, bad key).

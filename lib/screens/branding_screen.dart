@@ -127,7 +127,7 @@ class _BrandingScreenState extends State<BrandingScreen> {
       _toast(
         BrandingStore.instance.hasLogo
             ? 'Saved — logo will show in the PDF report header.'
-            : 'Saved company name for PDF reports.',
+            : 'Saved for PDF reports.',
         color: _BrandLux.teal,
       );
     } on StorageFullException catch (e) {
@@ -351,7 +351,7 @@ class _BrandingScreenState extends State<BrandingScreen> {
                     letterSpacing: -0.1,
                   ),
                   decoration: InputDecoration(
-                    hintText: 'e.g. Atlanta Construction Pros',
+                    hintText: 'e.g. Garden State Roofing',
                     hintStyle: GoogleFonts.inter(
                       color: _BrandLux.muted.withValues(alpha: 0.9),
                       fontSize: 15,

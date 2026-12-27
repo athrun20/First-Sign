@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../config/app_config.dart';
 import '../legal/product_copy.dart';
 import '../models/saved_report.dart';
 import '../services/capture_draft_store.dart';
@@ -278,7 +279,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   int get _reportCount => ReportStore.instance.reports.length;
 
-  int get _newLeadCount => LeadStore.instance.countForStatus('New');
+  int get _newLeadCount => AppConfig.contractorTools
+      ? LeadStore.instance.countForStatus('New')
+      : 0;
 
   bool get _hasDraft => CaptureDraftStore.instance.hasDraft;
 
@@ -590,7 +593,7 @@ class _TopBar extends StatelessWidget {
           const SizedBox(width: 2),
           _NavIconButton(
             label: 'Profile',
-            tooltip: 'Profile and contractor tools',
+            tooltip: 'Profile',
             icon: Icons.person_outline_rounded,
             badge: newLeadCount > 0 ? newLeadCount : null,
             onPressed: onProfile,
