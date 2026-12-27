@@ -55,6 +55,11 @@ abstract final class AppConfig {
   static String get leadRouterEndpoint =>
       normalizeLeadRouterEndpoint(leadRouterUrlRaw);
 
+  /// Shows the contractor tools (leads on this device, PDF branding, a local
+  /// contractor list). Off by default: they aren't connected to the lead
+  /// server, and `scripts/build_web_release.ps1` never turns them on.
+  static const contractorTools = bool.fromEnvironment('CONTRACTOR_TOOLS');
+
   /// True when quote requests go to the lead server.
   static bool get leadRouterConfigured => leadRouterEndpoint.isNotEmpty;
 

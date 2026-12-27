@@ -7,7 +7,7 @@ homeowner's install doesn't need its own list.
 For each request it:
 
 1. Matches active contractors who have registration and insurance on file, by
-   trade (from the report's top findings) and service area (city words or ZIP).
+   trade (from the report's top findings) and service area (see below).
 2. Emails the best match (one contractor per lead by default). Their reply
    goes straight to the homeowner.
 3. Emails you a copy that says who got the lead, or that nobody matched.
@@ -79,6 +79,20 @@ that they own the house and agreed to a contractor call. With no `restoration` c
 yourself. The price ($300, or $175 for a contractor with
 `"foundingPilot": true`) is in your copy of the email and in the lead record.
 
+### Service areas
+
+Each entry in `serviceAreas` can be:
+
+- a town: `"Totowa"`
+- a ZIP code: `"07512"`
+- a whole state: `"NJ"`
+- a New Jersey county: `"Passaic County"`
+
+Street names don't count, so a Clifton contractor doesn't get a job on Clifton
+Ave in Newark. Something like `"North Jersey"` can't be matched. The upload
+script lists any area it can't use. Counties go by the property's ZIP code, so
+a ZIP that crosses a county line counts for one county only.
+
 ### Checks and reviews
 
 You don't have to vouch for anyone. When a request goes out, the homeowner sees
@@ -117,6 +131,17 @@ KV namespace. Remove a review only when it's fake, not because it's bad.
 worker as the Secret `GOOGLE_PLACES_API_KEY`. Google needs billing turned on
 and may charge past its free monthly amount. The rating is fetched live for
 each request and never saved, because Google doesn't allow keeping it. Don't type Google ratings in by hand.
+
+### Spam limits
+
+One internet connection, and one email address, can send 5 requests a day
+(`MAX_LEADS_PER_VISITOR`), and everyone together 30 (`MAX_LEADS_PER_DAY`). You
+get an email when the day is full. The homeowner's confirmation repeats nothing
+they typed except a first name, so it can't be used to send messages to
+strangers.
+
+This stops one person, not someone determined with many connections. If that
+happens, add a Cloudflare Turnstile check to the form.
 
 ## 4. Point the app at it
 

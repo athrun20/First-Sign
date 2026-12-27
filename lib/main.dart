@@ -16,6 +16,7 @@ import 'screens/guided_capture_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/photo_review_screen.dart';
 import 'screens/privacy_screen.dart';
+import 'config/app_config.dart';
 import 'screens/my_requests_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/report_history_screen.dart';
@@ -303,6 +304,7 @@ class FirstSignApp extends StatelessWidget {
               settings: settings,
             );
           case '/contractors':
+            if (!AppConfig.contractorTools) return null;
             return MaterialPageRoute<void>(
               builder: (_) => const ContractorDashboardScreen(),
               settings: settings,

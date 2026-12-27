@@ -527,13 +527,24 @@ class _RequestQuoteScreenState extends State<RequestQuoteScreen> {
                   _field(
                     controller: _address,
                     label: 'Property address',
-                    hint: '123 Maple Grove Lane, City, ST',
+                    hint: '123 Maple Grove Lane, Clifton, NJ 07011',
                     icon: Icons.home_outlined,
                     textCapitalization: TextCapitalization.words,
                     maxLines: 2,
+                    keyboardType: TextInputType.streetAddress,
+                    // The address goes into an email subject: one line only.
+                    inputFormatters: [
+                      FilteringTextInputFormatter.deny(
+                        RegExp(r'[\r\n]+'),
+                        replacementString: ' ',
+                      ),
+                    ],
                     validator: (v) {
-                      if (v == null || v.trim().length < 5) {
-                        return 'Enter the property address';
+                      final t = (v ?? '').trim();
+                      if (t.length < 5) return 'Enter the property address';
+                      // The ZIP decides which contractors cover it.
+                      if (!RegExp(r'\S\s*\b\d{5}(?:-\d{4})?\s*$').hasMatch(t)) {
+                        return 'Add the town, state and ZIP code at the end';
                       }
                       return null;
                     },

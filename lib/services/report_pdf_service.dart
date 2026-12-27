@@ -8,6 +8,7 @@ import '../legal/privacy_copy.dart';
 import '../models/analysis_models.dart';
 import '../models/capture_models.dart';
 import '../models/fire_rules.dart';
+import '../legal/product_copy.dart';
 import 'branding_store.dart';
 import 'finding_retake_service.dart';
 import 'image_codec_util.dart';
@@ -90,7 +91,7 @@ class ReportPdfService {
 
   final BrandingStore _branding;
 
-  static const String _defaultCompany = 'Atlanta Construction Pros';
+  static const String _defaultCompany = ProductCopy.displayName;
 
   /// Human-friendly default filename, e.g. FirstSign_Screening_2026-07-20.pdf
   String defaultFileName({AnalysisReport? report, DateTime? at}) {
@@ -443,7 +444,9 @@ class ReportPdfService {
                         ),
                         pw.SizedBox(width: 8),
                         pw.Text(
-                          'Powered by First Sign',
+                          companyName == _defaultCompany
+                              ? 'Exterior photo screening'
+                              : 'Powered by First Sign',
                           style: pw.TextStyle(
                             fontSize: 10.5,
                             fontWeight: pw.FontWeight.bold,

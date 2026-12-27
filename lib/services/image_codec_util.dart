@@ -2,16 +2,22 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:image/image.dart' as img;
 
 import 'storage_exception.dart';
 
-/// Compress / downscale images for local persistence (reports, drafts, leads).
+/// Compress / downscale images for local persistence (reports, drafts, leads)
+/// and for the AI check.
 class ImageCodecUtil {
   ImageCodecUtil._();
 
-  /// Scale + re-encode so the long side ≤ [maxSide] and size ≤ [maxBytes].
-  ///
-  /// Falls back to a trimmed original slice only if decode fails entirely.
+  /// Tried in order. Photos stay sharp at 85; below 60 they turn blocky, so
+  /// after that the photo gets smaller instead.
+  static const _qualities = [85, 72, 60];
+  static const _minSide = 320;
+
+  /// Scale + re-encode as JPEG so the long side ≤ [maxSide] and size ≤
+  /// [maxBytes]. A photo already within both is returned as it is.
   static Future<Uint8List> compressForStorage(
     Uint8List input, {
     int? maxSide,
@@ -19,85 +25,69 @@ class ImageCodecUtil {
   }) async {
     if (input.isEmpty) return input;
 
-    final side = maxSide ?? StorageLimits.maxPhotoSide(isWeb: kIsWeb);
+    var side = maxSide ?? StorageLimits.maxPhotoSide(isWeb: kIsWeb);
     final budget = maxBytes ?? StorageLimits.maxPhotoBytes(isWeb: kIsWeb);
 
-    // Already small enough raw JPEG/WebP — keep if under budget.
-    if (input.lengthInBytes <= budget) {
-      // Still cap dimensions when we can decode.
-      try {
-        final scaled = await _scaleToSide(input, side);
-        if (scaled.lengthInBytes <= budget) {
-          return scaled.lengthInBytes < input.lengthInBytes ? scaled : input;
-        }
-        return await _shrinkToBudget(scaled, budget, side);
-      } catch (_) {
+    ui.Image? image;
+    try {
+      final codec = await ui.instantiateImageCodec(input);
+      image = (await codec.getNextFrame()).image;
+      codec.dispose();
+      if (input.lengthInBytes <= budget &&
+          math.max(image.width, image.height) <= side) {
         return input;
       }
-    }
-
-    try {
-      final current = await _scaleToSide(input, side);
-      if (current.lengthInBytes <= budget) return current;
-      return await _shrinkToBudget(current, budget, side);
+      while (true) {
+        final pixels = await _scaled(image, side);
+        late Uint8List out;
+        for (final quality in _qualities) {
+          out = img.encodeJpg(pixels, quality: quality);
+          if (out.lengthInBytes <= budget) return out;
+        }
+        if (side <= _minSide) return out;
+        side = math.max(_minSide, (side * 0.8).round());
+      }
     } catch (_) {
-      // Last resort: hard truncate is invalid for images — return empty so
-      // callers skip the photo rather than store multi-MB garbage.
-      if (input.lengthInBytes > budget * 4) return Uint8List(0);
-      return input;
+      // Can't be read. Keep it only when it's small, so callers skip the
+      // photo rather than store multi-MB garbage.
+      return input.lengthInBytes > budget * 4 ? Uint8List(0) : input;
+    } finally {
+      image?.dispose();
     }
   }
 
-  static Future<Uint8List> _scaleToSide(Uint8List input, int maxSide) async {
-    final codec = await ui.instantiateImageCodec(input);
-    final frame = await codec.getNextFrame();
-    final image = frame.image;
-    final w = image.width;
-    final h = image.height;
-    final longSide = math.max(w, h);
-
-    if (longSide <= maxSide) {
-      final bd = await image.toByteData(format: ui.ImageByteFormat.png);
-      image.dispose();
-      if (bd == null) return input;
-      final out = bd.buffer.asUint8List();
-      return out.lengthInBytes < input.lengthInBytes * 1.15 ? out : input;
-    }
-
-    final scale = maxSide / longSide;
-    final tw = math.max(1, (w * scale).round());
-    final th = math.max(1, (h * scale).round());
+  static Future<img.Image> _scaled(ui.Image image, int maxSide) async {
+    final scale = math.min(1.0, maxSide / math.max(image.width, image.height));
+    final w = math.max(1, (image.width * scale).round());
+    final h = math.max(1, (image.height * scale).round());
 
     final recorder = ui.PictureRecorder();
-    final canvas = ui.Canvas(recorder);
-    canvas.drawImageRect(
-      image,
-      ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
-      ui.Rect.fromLTWH(0, 0, tw.toDouble(), th.toDouble()),
-      ui.Paint()..filterQuality = ui.FilterQuality.medium,
-    );
-    image.dispose();
+    final target = ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble());
+    ui.Canvas(recorder)
+      // JPEG has no transparency.
+      ..drawRect(target, ui.Paint()..color = const ui.Color(0xFFFFFFFF))
+      ..drawImageRect(
+        image,
+        ui.Rect.fromLTWH(
+          0,
+          0,
+          image.width.toDouble(),
+          image.height.toDouble(),
+        ),
+        target,
+        ui.Paint()..filterQuality = ui.FilterQuality.medium,
+      );
     final picture = recorder.endRecording();
-    final scaled = await picture.toImage(tw, th);
+    final scaled = await picture.toImage(w, h);
     picture.dispose();
-    final bd = await scaled.toByteData(format: ui.ImageByteFormat.png);
+    final data = await scaled.toByteData();
     scaled.dispose();
-    if (bd == null) return input;
-    return bd.buffer.asUint8List();
-  }
-
-  /// Progressively reduce long-edge until under [budget] or min side reached.
-  static Future<Uint8List> _shrinkToBudget(
-    Uint8List input,
-    int budget,
-    int startSide,
-  ) async {
-    var side = startSide;
-    var current = input;
-    while (current.lengthInBytes > budget && side > 320) {
-      side = (side * 0.72).round().clamp(320, startSide);
-      current = await _scaleToSide(current, side);
-    }
-    return current;
+    if (data == null) throw StateError('no pixels');
+    return img.Image.fromBytes(
+      width: w,
+      height: h,
+      bytes: data.buffer,
+      numChannels: 4,
+    );
   }
 }

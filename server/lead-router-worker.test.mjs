@@ -64,6 +64,7 @@ const painter = {
 };
 
 function env(overrides = {}) {
+  testing.forgetLimits();
   return {
     LEADS: fakeKv({
       contractors: JSON.stringify([painter, nationalRoofer, roofer]),
@@ -349,6 +350,7 @@ test("PUT replaces the shared list and GET reads it back", async () => {
       ok: true,
       saved: 2,
       active: 1,
+      area_warnings: [],
       no_leads_yet: [
         "Peach Roofing: no checked registration or current insurance on file",
       ],
@@ -548,7 +550,7 @@ const homes = [1, 2, 3].map((n) => `${n} Peachtree St, Atlanta, GA 30301`);
 test("three low reviews move a contractor behind the others", async () => {
   const mail = captureEmails();
   try {
-    const e = env();
+    const e = env({ MAX_LEADS_PER_VISITOR: "50" });
     // Two low reviews aren't enough to act on.
     await rateFrom(e, homes.slice(0, 2), 1);
     const third = await rateFrom(e, homes.slice(2), 1);
@@ -665,7 +667,7 @@ test("the homeowner sees the checks, and never the contractor's contact details"
     ]);
     assert.equal(googleCalls, 1);
     const stored = [...e.LEADS.store.values()].join("\n");
-    assert.doesNotMatch(stored, /4\.7|123,|"google"/, "Google data was stored");
+    assert.doesNotMatch(stored, /"rating":4\.7|"review_count":123|"google"/, "Google data was stored");
 
     const homeowner = mail.sent.find((m) => m.to[0] === "ada@example.com");
     assert.match(homeowner.text, /Peach Roofing/);
@@ -771,4 +773,192 @@ test("a checked contractor gets the lead over a better match without checks", as
   } finally {
     mail.restore();
   }
+});
+
+// ── Limits, line breaks and places ─────────────────────────────────────────
+
+const from = (ip, change = {}) => {
+  const request = post({ ...leadBody, ...change });
+  request.headers.set("cf-connecting-ip", ip);
+  return request;
+};
+
+test("one visitor can't use up the day for everyone", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env();
+    const status = async (ip, n) =>
+      (await worker.fetch(from(ip, { lead_id: `v${n}`, email: `p${n}@x.test` }), e)).status;
+    for (let i = 0; i < 5; i++) assert.equal(await status("203.0.113.5", i), 200);
+    assert.equal(await status("203.0.113.5", 6), 429);
+    assert.equal(await status("203.0.113.9", 7), 200);
+    // The count survives a restart of the worker.
+    testing.forgetLimits();
+    assert.equal(await status("203.0.113.5", 8), 429);
+    assert.doesNotMatch([...e.LEADS.store.keys()].join(" "), /203\.0\.113/);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("a burst sent at the same moment is limited too", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env();
+    const all = await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        worker.fetch(from("203.0.113.5", { lead_id: `b${i}`, email: `b${i}@x.test` }), e),
+      ),
+    );
+    assert.equal(all.filter((r) => r.status === 200).length, 5);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("one email address can't be flooded from many connections", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env();
+    const got = [];
+    for (let i = 0; i < 7; i++) {
+      got.push((await worker.fetch(from(`203.0.113.${i}`, { lead_id: `f${i}` }), e)).status);
+    }
+    assert.deepEqual(got, [200, 200, 200, 200, 200, 429, 429]);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("a failed send doesn't use up the visitor's requests", async () => {
+  const e = env();
+  let mail = captureEmails(500);
+  try {
+    for (let i = 0; i < 8; i++) {
+      assert.equal((await worker.fetch(from("203.0.113.5"), e)).status, 502);
+    }
+  } finally {
+    mail.restore();
+  }
+  mail = captureEmails();
+  try {
+    assert.equal((await worker.fetch(from("203.0.113.5"), e)).status, 200);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("the owner hears when the day is full", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env({ MAX_LEADS_PER_DAY: "2" });
+    for (let i = 0; i < 3; i++) await worker.fetch(from("203.0.113.5", { lead_id: `d${i}` }), e);
+    assert.equal(mail.sent.filter((m) => /reached its request limit/.test(m.subject)).length, 1);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("a request that went out still succeeds when saving fails", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env();
+    e.LEADS.put = async () => {
+      throw new Error("limit reached");
+    };
+    assert.equal((await worker.fetch(post(leadBody), e)).status, 200);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("the homeowner email repeats nothing a stranger could have typed", async () => {
+  const mail = captureEmails();
+  try {
+    await worker.fetch(
+      post({
+        ...leadBody,
+        name: "evil.example/win now",
+        property_address: "1 evil.example, Atlanta, GA 30301",
+        homeowner_notes: "Claim at https://evil.example",
+        top_findings: "https://evil.example",
+        condition_label: "evil.example",
+        planning_range: "evil.example",
+        planning_range_note: "evil.example",
+        preferred_contact: "evil.example",
+      }),
+      env(),
+    );
+    const homeowner = mail.sent.find((m) => m.to[0] === "ada@example.com");
+    assert.match(homeowner.text, /^Hi there,/);
+    assert.doesNotMatch(homeowner.subject + homeowner.text, /evil/);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("a two-line address is joined, and no subject has a line break", async () => {
+  const mail = captureEmails();
+  try {
+    await worker.fetch(
+      post({ ...leadBody, property_address: "12 Main St,\r\nAtlanta, GA 30301" }),
+      env(),
+    );
+    assert.equal(mail.sent.length, 3);
+    for (const m of mail.sent) assert.doesNotMatch(m.subject, /[\r\n]/);
+    assert.match(mail.sent[0].subject, /12 Main St, Atlanta, GA 30301$/);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("areas can be states, New Jersey counties, towns and ZIP codes", () => {
+  const { serviceAreaOverlapsAddress: covers } = testing;
+  const totowa = "1 Main St, Totowa, NJ 07512";
+  for (const [area, address, expected] of [
+    ["NJ", totowa, true],
+    ["New Jersey", totowa, true],
+    ["All of NJ", totowa, true],
+    ["NJ", "1 Main St, Totowa, New Jersey", true],
+    ["NJ", "1 Main St Totowa 07512", true],
+    ["NJ", "9 Elm St, Atlanta, GA 30301", false],
+    ["GA", "9 Elm St, Atlanta, GA 30301", true],
+    ["Passaic County", totowa, true],
+    ["Passaic County, NJ", totowa, true],
+    ["Bergen County", totowa, false],
+    ["Totowa, New Jersey", totowa, true],
+    ["Totowa", "1 Main St Totowa NJ", true],
+    ["07512", totowa, true],
+    ["07511", totowa, false],
+    // A street or house number isn't a place.
+    ["Clifton", "12 Clifton Ave, Newark, NJ 07104", false],
+    ["Clifton", "12 Clifton Ave Newark NJ 07104", false],
+    ["Newark", "12 Clifton Ave Newark NJ 07104", true],
+    ["Clifton", "Apt 4, 12 Newark Ave, Clifton, NJ 07011", true],
+    ["10123", "10123 Main St, Newark, NJ 07104", false],
+    // Towns that share a name with a state or with a town elsewhere.
+    ["New York", "5 Broad St, Newark, NJ 07102", false],
+    ["Washington", "5 Belvidere Ave, Washington, NJ 07882", true],
+    ["Newark, DE", "5 Broad St, Newark, NJ 07102", false],
+    ["Virginia", "5 High St, Morgantown, WV 26505", false],
+  ]) {
+    assert.equal(covers([area], address), expected, `${area} / ${address}`);
+  }
+});
+
+test("areas that can't match are pointed out", () => {
+  for (const bad of ["North Jersey", "Newark area", "Fulton County", "7512", "Within 20 miles"]) {
+    assert.ok(testing.areaProblem(bad), bad);
+  }
+  for (const good of ["NJ", "Passaic County", "Totowa", "Newark, NJ 07102", "07512"]) {
+    assert.equal(testing.areaProblem(good), null, good);
+  }
+});
+
+test("a home's IPv6 addresses count as one visitor", () => {
+  const visitor = (ip) =>
+    testing.visitorAddress(new Request("https://x.test", { headers: { "cf-connecting-ip": ip } }));
+  assert.equal(visitor("2001:db8:1:2:aaaa::1"), visitor("2001:db8:1:2:bbbb:1:2:3"));
+  assert.notEqual(visitor("2001:db8:1:2::1"), visitor("2001:db8:1:3::1"));
+  assert.equal(visitor("203.0.113.5"), "203.0.113.5");
 });

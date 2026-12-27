@@ -2101,7 +2101,14 @@ class AnalysisReport {
 
   /// One word for the result, by score, but never calmer than the findings:
   /// one High finding caps the score at 76, which still sits in "Stable".
+  /// The check found no house in the photos, so the score means nothing.
+  bool get showsNoHome =>
+      issues.isEmpty &&
+      conditionLabel.toLowerCase().contains('insufficient exterior');
+
   String get healthLabel {
+    // Only reports saved before such scans were stopped.
+    if (showsNoHome) return 'Not a house photo';
     if (issues.any((i) => i.severity == 'High' && !i.needsCloserPhoto)) {
       return 'Needs Attention';
     }
