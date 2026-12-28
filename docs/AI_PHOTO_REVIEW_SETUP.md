@@ -81,7 +81,8 @@ This repo includes one: `server/gemini-review-worker.js`, for Cloudflare Workers
 "AI_PHOTO_REVIEW_PROVIDER": "gemini"
 ```
 
-7. Stop the app and run it again with `--dart-define-from-file=formspree.env.json`. A report should show the green "Checked by Gemini AI photo review" line. If it shows the red note instead, the reason in the note comes from the server or from Google.
+7. Turn on the daily limit per visitor. In Cloudflare, open **Storage & Databases → KV** and create a namespace called `first-sign-limits`. Then open the worker's **Settings → Bindings → Add → KV namespace**, type `LIMITS` as the variable name, pick `first-sign-limits`, and save. Open the worker's address (without `/review`) in a browser: it should show `"visitor_limit_saved":true`.
+8. Stop the app and run it again with `--dart-define-from-file=formspree.env.json`. A report should show the green "Checked by Gemini AI photo review" line. If it shows the red note instead, the reason in the note comes from the server or from Google.
 
 `AI_PHOTO_REVIEW_PROVIDER` must be `gemini`: with no key in the app, the app can't tell which service the server talks to.
 
@@ -89,7 +90,8 @@ This repo includes one: `server/gemini-review-worker.js`, for Cloudflare Workers
 
 - It accepts only POST requests to `/review` whose body starts with First Sign's instructions and ends with its answer format, up to 20 MB. Anything else gets an error and never reaches Google.
 - It adds your key and sends the request to Gemini (`gemini-3.6-flash` unless you set a `GEMINI_MODEL` text variable), trying the next Flash model if Google says a model is gone, and returns Google's answer unchanged.
-- The worker's address is public. Its checks stop it being used as a general Gemini relay, but someone who copied the app's request could still send photos to it and use up your daily limit. Watch the request count on the worker's overview page.
+- One internet connection can make 30 photo checks a day (a scan uses one or two). Change it with a text variable `MAX_CHECKS_PER_VISITOR`. Checks that fail don't count.
+- The worker's address is public. The limit stops one person, not someone with many connections, so set a budget alert in Google before you turn on billing, and watch the request count on the worker's overview page.
 - For a web version of the app, you can add a text variable `ALLOWED_ORIGIN` set to your site's address (for example `https://firstsign.example`) so other websites can't call it from a browser. Phone and desktop apps aren't affected.
 
 To test changes to the server code: `node --test server/gemini-review-worker.test.mjs`.

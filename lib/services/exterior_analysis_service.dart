@@ -1508,6 +1508,7 @@ class ExteriorAnalysisService {
       } catch (e) {
         throw AiCheckUnavailableException(
           AiPhotoReviewService.describeFailure(e),
+          dailyLimit: e is AiPhotoReviewException && e.visitorLimit,
         );
       }
     }
@@ -10088,14 +10089,19 @@ class NoHomeInPhotosException implements Exception {
 /// The AI photo check was turned on but couldn't run (busy, down, bad key).
 /// The scan stops here so the homeowner can try again; nothing is saved.
 class AiCheckUnavailableException implements Exception {
-  const AiCheckUnavailableException(this.reason);
+  const AiCheckUnavailableException(this.reason, {this.dailyLimit = false});
 
   /// One plain sentence on why, from [AiPhotoReviewService.describeFailure].
   final String reason;
 
+  /// This visitor used up today's photo checks.
+  final bool dailyLimit;
+
   /// What the homeowner reads.
-  String get userMessage =>
-      "The AI photo check couldn't run, so there's no result yet. "
+  String get userMessage => dailyLimit
+      ? "You've reached today's limit for photo checks, so there's no result "
+            'yet. Your photos are still here: please try again tomorrow.'
+      : "The AI photo check couldn't run, so there's no result yet. "
       'Your photos are still here: try again in a few minutes. '
       'Reason: $reason';
 

@@ -11,8 +11,14 @@
 //   3. In the app's formspree.env.json set
 //      "AI_PHOTO_REVIEW_URL": "https://<your-worker>.workers.dev/review",
 //      "AI_PHOTO_REVIEW_PROVIDER": "gemini", and "GEMINI_API_KEY": "".
+//   4. For the daily limit per visitor: Settings > Bindings > Add > KV
+//      namespace, variable name LIMITS, with a namespace made for it. Without
+//      it the limit still works, but resets whenever Cloudflare restarts this
+//      worker. Open the worker's address in a browser to see which one it is.
 //
 // Optional settings (Variables and Secrets, type Text):
+//   MAX_CHECKS_PER_VISITOR  Photo checks a day from one internet connection.
+//                   A scan uses one or two. Default 30.
 //   GEMINI_MODEL    Gemini model to use. Default: gemini-3.6-flash.
 //   ALLOWED_ORIGIN  Web address allowed to call this from a browser, for
 //                   example https://firstsign.example. Default: any site.
@@ -56,6 +62,18 @@ export default {
     }
 
     const path = new URL(request.url).pathname.replace(/\/+$/, "");
+    if (path === "" && request.method === "GET") {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          service: "first-sign-review",
+          missing_setup: env.GEMINI_API_KEY ? [] : ["GEMINI_API_KEY"],
+          visitor_limit: maxChecks(env),
+          visitor_limit_saved: Boolean(env.LIMITS),
+        }),
+        { status: 200, headers: { ...cors, "content-type": "application/json" } },
+      );
+    }
     if (path !== "" && path !== "/review") {
       return error(400, "Send photo checks to /review.", cors);
     }
@@ -92,23 +110,38 @@ export default {
       );
     }
 
+    const visit = await countVisit(request, env);
+    if (!visit.allowed) {
+      return error(
+        429,
+        "You've reached today's limit for photo checks. Please try again tomorrow.",
+        cors,
+        "VISITOR_LIMIT", // the app looks for this
+      );
+    }
+
     const chosen = (env.GEMINI_MODEL || FALLBACK_MODELS[0]).trim();
     const models = [chosen, ...FALLBACK_MODELS.filter((m) => m !== chosen)];
 
     let upstream;
-    for (const model of models) {
-      upstream = await fetch(`${GEMINI_API_BASE}/${model}:generateContent`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-goog-api-key": env.GEMINI_API_KEY,
-        },
-        body,
-      });
-      // Missing (404) or busy (5xx): try the next model before giving up.
-      if (upstream.status !== 404 && !BUSY_STATUSES.has(upstream.status)) {
-        break;
+    try {
+      for (const model of models) {
+        upstream = await fetch(`${GEMINI_API_BASE}/${model}:generateContent`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-goog-api-key": env.GEMINI_API_KEY,
+          },
+          body,
+        });
+        // Missing (404) or busy (5xx): try the next model before giving up.
+        if (upstream.status !== 404 && !BUSY_STATUSES.has(upstream.status)) {
+          break;
+        }
       }
+    } finally {
+      // A check that didn't work doesn't use up the visitor's day.
+      if (!upstream || !upstream.ok) await visit.giveBack();
     }
 
     // Return Gemini's answer (or error) unchanged, so the app can read it.
@@ -120,6 +153,80 @@ export default {
     return new Response(upstream.body, { status: upstream.status, headers });
   },
 };
+
+// Photo checks per visitor and day. KV can take a while to show a new count,
+// so this worker also counts in memory. It stops one person, not someone with
+// many connections.
+const inMemory = new Map();
+
+function maxChecks(env) {
+  const n = Number.parseInt(String(env.MAX_CHECKS_PER_VISITOR ?? ""), 10);
+  return Number.isFinite(n) && n > 0 ? n : 30;
+}
+
+async function countVisit(request, env) {
+  const ip = visitorAddress(request);
+  if (!ip) return { allowed: true, giveBack: async () => {} };
+  const today = new Date().toISOString().slice(0, 10);
+  for (const key of inMemory.keys()) {
+    if (!key.includes(today)) inMemory.delete(key);
+  }
+  // Mixed with the secret key, so it can't be turned back into the address.
+  const key = `visitor:${today}:${await shortHash(`${env.GEMINI_API_KEY}|${ip}`)}`;
+  let stored = 0;
+  try {
+    if (env.LIMITS) stored = Number((await env.LIMITS.get(key)) || "0");
+  } catch (e) {
+    console.log("limit not read", String(e));
+  }
+  // Nothing waits between the check and the count.
+  const used = Math.max(stored, inMemory.get(key) || 0);
+  if (used >= maxChecks(env)) return { allowed: false };
+  inMemory.set(key, used + 1);
+
+  const save = async () => {
+    try {
+      if (env.LIMITS) {
+        await env.LIMITS.put(key, String(inMemory.get(key) || 0), {
+          expirationTtl: 2 * 24 * 60 * 60,
+        });
+      }
+    } catch (e) {
+      // A homeowner's scan matters more than the count.
+      console.log("limit not saved", String(e));
+    }
+  };
+  // Saved before Google answers, so many checks at once are counted too.
+  await save();
+  return {
+    allowed: true,
+    async giveBack() {
+      inMemory.set(key, Math.max(0, (inMemory.get(key) || 0) - 1));
+      await save();
+    },
+  };
+}
+
+/** The visitor's internet address. Homes get a whole IPv6 /64 block. */
+function visitorAddress(request) {
+  const ip = (request.headers.get("cf-connecting-ip") || "").trim().toLowerCase();
+  if (!ip.includes(":")) return ip;
+  const [head, tail] = ip.split("::");
+  const left = head.split(":");
+  const right = tail ? tail.split(":") : [];
+  const gap = ip.includes("::")
+    ? Array(Math.max(0, 8 - left.length - right.length)).fill("0")
+    : [];
+  return [...left, ...gap, ...right].slice(0, 4).join(":");
+}
+
+async function shortHash(text) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(bytes)]
+    .slice(0, 16)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
 
 function looksLikeFirstSignCheck(body) {
   const bytes = new Uint8Array(body);
@@ -146,9 +253,13 @@ function corsHeaders(env) {
 }
 
 // Errors use Gemini's own shape so the app shows the message in its red note.
-function error(status, message, cors) {
-  return new Response(JSON.stringify({ error: { code: status, message } }), {
+function error(status, message, cors, reason) {
+  const body = { error: { code: status, message, status: reason } };
+  return new Response(JSON.stringify(body), {
     status,
     headers: { ...cors, "content-type": "application/json" },
   });
 }
+
+// For server/gemini-review-worker.test.mjs only.
+export const testing = { forgetMemory: () => inMemory.clear() };

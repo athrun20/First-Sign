@@ -21,6 +21,10 @@ function fakeKv(initial = {}) {
       store.set(key, value);
       meta.set(key, options.metadata);
     },
+    async delete(key) {
+      store.delete(key);
+      meta.delete(key);
+    },
     async list({ prefix }) {
       const keys = [...store.keys()].filter((k) => k.startsWith(prefix));
       return { keys: keys.map((name) => ({ name, metadata: meta.get(name) })) };
@@ -64,7 +68,7 @@ const painter = {
 };
 
 function env(overrides = {}) {
-  testing.forgetLimits();
+  testing.forgetMemory();
   return {
     LEADS: fakeKv({
       contractors: JSON.stringify([painter, nationalRoofer, roofer]),
@@ -517,7 +521,7 @@ test("a fire lead with no restoration contractor goes to nobody but the owner", 
 const read = async (res) => ({ status: res.status, body: await res.json() });
 
 // Sends one lead per home, then rates whoever got it.
-async function rateFrom(e, homes, stars) {
+async function rateFrom(e, homes, stars, approve = true) {
   const got = [];
   for (const [i, address] of homes.entries()) {
     const lead = await read(
@@ -542,8 +546,27 @@ async function rateFrom(e, homes, stars) {
       e,
     );
     assert.equal(res.status, 200);
+    if (approve) await decideAll(e, "approve");
   }
   return got;
+}
+
+const decide = (e, id, decision) =>
+  worker.fetch(
+    new Request(`https://leads.example.workers.dev/reviews/decide?id=${id}`, {
+      method: decision ? "POST" : "GET",
+      body: decision ? new URLSearchParams({ decision }) : undefined,
+    }),
+    e,
+  );
+const pendingIds = (e) =>
+  [...e.LEADS.store.keys()]
+    .filter((k) => k.startsWith("review-pending:"))
+    .map((k) => k.slice("review-pending:".length));
+async function decideAll(e, decision) {
+  for (const id of pendingIds(e)) {
+    assert.equal((await decide(e, id, decision)).status, 200);
+  }
 }
 const homes = [1, 2, 3].map((n) => `${n} Peachtree St, Atlanta, GA 30301`);
 
@@ -793,7 +816,7 @@ test("one visitor can't use up the day for everyone", async () => {
     assert.equal(await status("203.0.113.5", 6), 429);
     assert.equal(await status("203.0.113.9", 7), 200);
     // The count survives a restart of the worker.
-    testing.forgetLimits();
+    testing.forgetMemory();
     assert.equal(await status("203.0.113.5", 8), 429);
     assert.doesNotMatch([...e.LEADS.store.keys()].join(" "), /203\.0\.113/);
   } finally {
@@ -961,4 +984,165 @@ test("a home's IPv6 addresses count as one visitor", () => {
   assert.equal(visitor("2001:db8:1:2:aaaa::1"), visitor("2001:db8:1:2:bbbb:1:2:3"));
   assert.notEqual(visitor("2001:db8:1:2::1"), visitor("2001:db8:1:3::1"));
   assert.equal(visitor("203.0.113.5"), "203.0.113.5");
+});
+
+// ── Review approval ────────────────────────────────────────────────────────
+
+const ratingOf = async (e, home = "77 Oak St, Atlanta, GA 30301") => {
+  const got = await read(
+    await worker.fetch(post({ ...leadBody, lead_id: home, property_address: home }), e),
+  );
+  return got.body.contractors[0];
+};
+
+test("a review counts only after the owner approves it", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env();
+    await rateFrom(e, [homes[0]], 1, false);
+    assert.equal((await ratingOf(e)).review_count, 0);
+
+    const email = mail.sent.find((m) => /^Approve review: 1 of 5/.test(m.subject));
+    const [id] = pendingIds(e);
+    assert.ok(email.text.includes(`https://leads.example.workers.dev/reviews/decide?id=${id}`));
+
+    // Mail apps open links by themselves, so opening one changes nothing.
+    const opened = await decide(e, id);
+    assert.equal(opened.status, 200);
+    assert.match(await opened.text(), /Left a mess/);
+    assert.equal(pendingIds(e).length, 1);
+
+    assert.equal((await decide(e, id, "maybe")).status, 400);
+    assert.equal((await decide(e, id, "approve")).status, 200);
+    const now = await ratingOf(e, "78 Oak St, Atlanta, GA 30301");
+    assert.equal(now.review_count, 1);
+    assert.equal(now.rating, 1);
+    assert.equal((await decide(e, id, "approve")).status, 404);
+    assert.equal((await decide(e, "nope")).status, 404);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("a rejected review never counts", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env();
+    await rateFrom(e, [homes[0]], 1, false);
+    await decideAll(e, "reject");
+    assert.equal(pendingIds(e).length, 0);
+    assert.equal((await ratingOf(e)).review_count, 0);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("approving an old version doesn't undo a newer one", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env();
+    await rateFrom(e, [homes[0]], 1, false);
+    const [old] = pendingIds(e);
+    await new Promise((r) => setTimeout(r, 5));
+    await rateFrom(e, [homes[0]], 5, false);
+    const newer = pendingIds(e).find((id) => id !== old);
+    await decide(e, newer, "approve");
+    assert.match(await (await decide(e, old, "approve")).text(), /newer review/);
+    assert.equal((await ratingOf(e)).rating, 5);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("the approval page shows a comment as plain text", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env();
+    await e.LEADS.put(
+      "review-pending:00000000-0000-4000-8000-000000000000",
+      JSON.stringify({
+        key: "review:x:y",
+        contractor_name: "<b>Bob</b>",
+        review: { stars: 5, comment: "<script>alert(1)</script>", lead_id: "\"><img>" },
+      }),
+    );
+    const res = await decide(e, "00000000-0000-4000-8000-000000000000");
+    assert.doesNotMatch(await res.text(), /<script|<img|<b>Bob/);
+    assert.match(res.headers.get("content-security-policy"), /default-src 'none'/);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("a review whose email fails can be sent again", async () => {
+  let broken = false;
+  const mail = captureEmails(() => (broken ? 500 : 200));
+  try {
+    const e = env();
+    const lead = await read(await worker.fetch(post(leadBody), e));
+    const review = {
+      review_token: lead.body.review_token,
+      contractor_id: "c-roof",
+      stars: 5,
+      job_done: true,
+    };
+    broken = true;
+    for (let i = 0; i < 6; i++) {
+      assert.equal((await worker.fetch(post(review, "/reviews"), e)).status, 502);
+    }
+    assert.equal(pendingIds(e).length, 0);
+    broken = false;
+    assert.equal((await worker.fetch(post(review, "/reviews"), e)).status, 200);
+  } finally {
+    mail.restore();
+  }
+});
+
+// ── Turns ──────────────────────────────────────────────────────────────────
+
+const twin = { ...roofer, id: "c-twin", companyName: "Zed Roofing", email: "zed@zed.test" };
+const winners = async (e, count, change = {}, start = 0) => {
+  const out = [];
+  for (let i = start; i < start + count; i++) {
+    const got = await read(
+      await worker.fetch(
+        post({ ...leadBody, lead_id: `t${i}`, email: `t${i}@x.test`, property_address: `${i + 1} Oak St, Atlanta, GA 30301`, ...change }),
+        e,
+      ),
+    );
+    out.push(got.body.contractors[0].id);
+  }
+  return out;
+};
+
+test("equally good contractors take turns, and a better match still wins", async () => {
+  const mail = captureEmails();
+  try {
+    const e = env();
+    await e.LEADS.put("contractors", JSON.stringify([nationalRoofer, twin, roofer]));
+    assert.deepEqual(await winners(e, 4), ["c-roof", "c-twin", "c-roof", "c-twin"]);
+    // The order survives a restart of the worker.
+    testing.forgetMemory();
+    assert.deepEqual(await winners(e, 1, {}, 4), ["c-roof"]);
+    // Someone new hasn't had a lead yet, so they go first.
+    const fresh = { ...twin, id: "c-new", companyName: "New Roofs", email: "new@new.test" };
+    await e.LEADS.put("contractors", JSON.stringify([twin, roofer, fresh]));
+    assert.deepEqual(await winners(e, 3, {}, 5), ["c-new", "c-twin", "c-roof"]);
+  } finally {
+    mail.restore();
+  }
+});
+
+test("a lead that didn't reach a contractor doesn't cost their turn", async () => {
+  let broken = true;
+  const mail = captureEmails((m) => (broken && m.to[0] === roofer.email ? 500 : 200));
+  try {
+    const e = env();
+    await e.LEADS.put("contractors", JSON.stringify([roofer, twin]));
+    await worker.fetch(post(leadBody), e);
+    broken = false;
+    assert.deepEqual(await winners(e, 2), ["c-roof", "c-twin"]);
+  } finally {
+    mail.restore();
+  }
 });
