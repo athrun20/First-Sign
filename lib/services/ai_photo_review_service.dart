@@ -338,6 +338,7 @@ class AiPhotoReviewService {
         statusCode: response.statusCode,
         detail: errorDetail(response.body),
         model: usedModel,
+        visitorLimit: response.body.contains('VISITOR_LIMIT'),
       );
     }
 
@@ -1045,6 +1046,7 @@ class AiPhotoReviewException implements Exception {
     this.statusCode,
     this.detail = '',
     this.model = '',
+    this.visitorLimit = false,
   });
   final String message;
 
@@ -1056,6 +1058,9 @@ class AiPhotoReviewException implements Exception {
 
   /// Model the failed request named.
   final String model;
+
+  /// Our review server refused because this visitor used up today's checks.
+  final bool visitorLimit;
   @override
   String toString() => 'AiPhotoReviewException: $message';
 }

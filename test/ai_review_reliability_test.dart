@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:pillar_ai/models/capture_models.dart';
 import 'package:pillar_ai/services/ai_photo_review_service.dart';
+import 'package:pillar_ai/services/exterior_analysis_service.dart';
 
 final _jpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
 
@@ -93,6 +94,28 @@ void main() {
       throwsA(isA<AiPhotoReviewException>()),
     );
     expect(calls, 1);
+  });
+
+  test('a visitor over the daily limit is told to come back tomorrow', () async {
+    final client = MockClient(
+      (_) async => http.Response(
+        '{"error":{"code":429,"message":"Limit","status":"VISITOR_LIMIT"}}',
+        429,
+      ),
+    );
+    await expectLater(
+      _service(client).review([_jpeg], [_photo()]),
+      throwsA(
+        isA<AiPhotoReviewException>().having(
+          (e) => e.visitorLimit,
+          'visitorLimit',
+          true,
+        ),
+      ),
+    );
+    const shown = AiCheckUnavailableException('x', dailyLimit: true);
+    expect(shown.userMessage, contains('try again tomorrow'));
+    expect(shown.userMessage, isNot(contains('few minutes')));
   });
 
   test('asks for one note per photo before the findings', () {

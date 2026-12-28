@@ -65,8 +65,8 @@ new address.
   daily limit. When the limit is reached, scans stop with "try again". Turning
   on billing for the key fixes both. Set a budget alert in Google first.
 - **The review server's address is public.** It only accepts First Sign photo
-  checks, but someone could copy one and use up your limit. Watch its request
-  count in Cloudflare.
+  checks, 30 a day per internet connection. Someone with many connections could
+  still use up your limit, so watch its request count in Cloudflare.
 - **`ALLOWED_ORIGIN`** on both workers can be set to the site's address so
   other websites can't call them. It takes one address, so the app run from
   your own computer in Edge stops working with them while it is set.

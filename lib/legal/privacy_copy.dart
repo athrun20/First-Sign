@@ -57,7 +57,9 @@ abstract final class PrivacyCopy {
               'photos and use them to improve its products, and people at '
               'Google may review them. Please avoid photos that show people, '
               'license plates or personal papers. If Gemini can\'t be reached, '
-              'the scan stops and you can try again.',
+              'the scan stops and you can try again. Our server counts photo '
+              'checks from each internet connection, using scrambled codes '
+              'that it deletes within about two days.',
         AiPhotoProvider.claude =>
           '• To check your home, the photos from each scan are sent to '
               'Anthropic\'s Claude AI service, which looks at them and sends '
@@ -81,8 +83,9 @@ abstract final class PrivacyCopy {
             'connection and email address, using scrambled codes that it '
             'deletes within about two days.\n'
             '• If you rate a contractor, we send your stars and comment to our '
-            'server and keep them without your name. Homeowners see only the '
-            'average. Our team reads the comments.'
+            'server and keep them without your name. Our team reads each review '
+            'to check it is real before it counts. Homeowners see only the '
+            'average.'
       : '• When you request a quote, we email your contact details and a report '
             'summary (score, top findings, planning range) via Formspree to our '
             'team, and send a short confirmation to the email you entered. A '
@@ -159,8 +162,8 @@ This is an AI exterior screening tool — not a licensed home inspection, apprai
       'Hiring them is your choice. First Sign doesn\u2019t guarantee their work.';
 
   static const reviewNote =
-      'Homeowners see only the average. Your comment goes to our team, without '
-      'your name.';
+      'Our team checks that each review is real before it counts. Homeowners '
+      'see only the average, never your name or comment.';
 
   // ── Quote request ────────────────────────────────────────────────────────
 

@@ -41,6 +41,8 @@
 //   POST /leads        a quote request from the app (no password)
 //   POST /reviews      a homeowner's rating of the contractor who got their
 //                      request (needs the review_token from POST /leads)
+//   GET, POST /reviews/decide  the page your review email links to, where you
+//                      approve or reject the review
 //   GET  /contractors  the contractor list   (Authorization: Bearer ADMIN_TOKEN)
 //   PUT  /contractors  replace the list      (Authorization: Bearer ADMIN_TOKEN)
 //   GET  /             a health check that shows what is set up
@@ -105,6 +107,9 @@ export default {
         }
         return await handleReview(request, env, cors);
       }
+      if (path === "/reviews/decide") {
+        return await handleReviewDecision(request, env);
+      }
       if (path === "/contractors") {
         return await handleContractors(request, env, cors);
       }
@@ -160,9 +165,10 @@ async function handleLead(request, env, cors) {
   // Nobody gets a lead until their registration and insurance are on file.
   const fits = matchContractors(contractors, lead.trades, lead.address);
   const unchecked = fits.filter((m) => missingChecks(m.contractor).length > 0);
+  const turns = await loadTurns(env, lead.fire ? "fire" : "other");
   const { matches, heldBack } = await rankByReviews(
     env,
-    fits.filter((m) => missingChecks(m.contractor).length === 0),
+    turns.order(fits.filter((m) => missingChecks(m.contractor).length === 0)),
   );
   const chosen = matches.filter((m) => isEmail(m.contractor.email)).slice(0, limit);
 
@@ -244,6 +250,7 @@ async function handleLead(request, env, cors) {
   }
 
   await limits.save();
+  if (sentTo.length > 0) await turns.save(sentTo, contractors);
   if (limits.lastOfDay) {
     await sendEmail(env, {
       from,
@@ -289,6 +296,47 @@ async function handleLead(request, env, cors) {
     },
     cors,
   );
+}
+
+// ── Turns ──────────────────────────────────────────────────────────────────
+
+const turnsInMemory = new Map();
+
+/**
+ * Who got a lead when, as { contractor id: number }, higher is later. Fire
+ * leads are counted apart, so a small job never costs someone a fire lead.
+ */
+async function loadTurns(env, kind) {
+  const key = `turns:${kind}`;
+  let last = {};
+  try {
+    last = (await env.LEADS.get(key, "json")) || {};
+  } catch (e) {
+    console.log("turns unavailable", String(e));
+  }
+  // KV can take a while to show the latest lead; this worker remembers it.
+  for (const [id, n] of Object.entries(turnsInMemory.get(key) || {})) {
+    last[id] = Math.max(last[id] || 0, n);
+  }
+  return {
+    /** Among equally good matches, whoever waited longest goes first. */
+    order: (matches) =>
+      [...matches].sort(
+        (a, b) =>
+          b.score - a.score ||
+          (last[a.contractor.id] || 0) - (last[b.contractor.id] || 0),
+      ),
+    async save(sentTo, contractors) {
+      const next = Math.max(0, ...Object.values(last)) + 1;
+      for (const m of sentTo) last[m.contractor.id] = next;
+      const listed = new Set(contractors.map((c) => c.id));
+      const kept = Object.fromEntries(
+        Object.entries(last).filter(([id]) => listed.has(id)),
+      );
+      turnsInMemory.set(key, kept);
+      await putQuietly(env, key, JSON.stringify(kept));
+    },
+  };
 }
 
 // ── Limits ─────────────────────────────────────────────────────────────────
@@ -410,47 +458,171 @@ async function handleReview(request, env, cors) {
   }
   const comment = String(body.comment || "").trim().slice(0, 1000);
 
-  // One review per property and contractor: a new one replaces the old.
+  // It counts only once the owner approves it. One review per property and
+  // contractor: an approved one replaces the one before.
   const key = `${await reviewPrefix(contractor.id)}${known.home}`;
+  const before = await env.LEADS.get(key, "json");
+  const id = crypto.randomUUID();
   await env.LEADS.put(
-    key,
+    `review-pending:${id}`,
     JSON.stringify({
-      contractor_id: contractor.id,
-      lead_id: known.lead_id,
-      stars,
-      comment,
-      at: new Date().toISOString(),
+      key,
+      contractor_name: contractor.name,
+      review: {
+        contractor_id: contractor.id,
+        lead_id: known.lead_id,
+        stars,
+        comment,
+        at: new Date().toISOString(),
+      },
     }),
-    { metadata: { stars } },
-  );
-  await env.LEADS.put(
-    `review-token:${token}`,
-    JSON.stringify({ ...known, saves: known.saves + 1 }),
     { expirationTtl: LEAD_RECORD_TTL_SECONDS },
   );
-  await sendEmail(env, {
+  const told = await sendEmail(env, {
     from: env.FROM_EMAIL.trim(),
     to: [env.OWNER_EMAIL.trim()],
-    subject: `Review: ${stars} of 5 for ${contractor.name}`,
+    subject: `Approve review: ${stars} of 5 for ${contractor.name}`,
     text: [
       `A homeowner rated ${contractor.name} ${stars} of 5.`,
+      "It doesn't count until you approve it here:",
+      `${new URL(request.url).origin}/reviews/decide?id=${id}`,
       "",
       "COMMENT (only you see this)",
       comment || "(none)",
       "",
       `Lead id: ${known.lead_id}`,
-      "If this review is fake, delete this key in Cloudflare KV:",
-      key,
+      "Search your inbox for that id to find the homeowner's request.",
+      ...(before
+        ? [`This would replace the ${before.stars} of 5 already counted for this property.`]
+        : []),
+      "",
+      REVIEW_RULE,
     ].join("\n"),
   });
+  if (!told) {
+    // Without the email nobody could approve it.
+    await env.LEADS.delete(`review-pending:${id}`);
+    return error(502, "We couldn't send your review. Please try again.", cors);
+  }
+  await env.LEADS.put(
+    `review-token:${token}`,
+    JSON.stringify({ ...known, saves: known.saves + 1 }),
+    { expirationTtl: LEAD_RECORD_TTL_SECONDS },
+  );
   return json(200, { ok: true }, cors);
+}
+
+const REVIEW_RULE =
+  "Reject a review only if it's fake or not about a real job, never because " +
+  "the rating is low.";
+
+/**
+ * The page behind the link in the review email. Opening it changes nothing,
+ * because mail apps open links by themselves; the buttons do. The id in the
+ * link is the password.
+ */
+async function handleReviewDecision(request, env) {
+  if (missingSetup(env).length > 0) {
+    return page(503, "Not set up yet", "<p>The lead server isn't set up yet.</p>");
+  }
+  const id = new URL(request.url).searchParams.get("id") || "";
+  const pendingKey = `review-pending:${id}`;
+  const pending = /^[0-9a-f-]{36}$/.test(id)
+    ? await env.LEADS.get(pendingKey, "json")
+    : null;
+  if (!pending) {
+    return page(
+      404,
+      "Nothing to approve",
+      "<p>This review was already approved or rejected, or the link is incomplete.</p>",
+    );
+  }
+  const { review } = pending;
+  const name = escapeHtml(pending.contractor_name);
+
+  if (request.method === "GET") {
+    return page(
+      200,
+      "Approve this review?",
+      `<p><b>${review.stars} of 5</b> for <b>${name}</b></p>
+<p class="comment">${escapeHtml(review.comment || "(no comment)")}</p>
+<p>Lead id: ${escapeHtml(review.lead_id)}</p>
+<p>${REVIEW_RULE}</p>
+<form method="post">
+<button name="decision" value="approve">Approve</button>
+<button name="decision" value="reject" class="plain">Reject as fake</button>
+</form>`,
+    );
+  }
+  if (request.method !== "POST") {
+    return page(405, "Not possible", "<p>Open the link from the email.</p>");
+  }
+
+  const form = new URLSearchParams((await readLimited(request, 1024)) || "");
+  const decision = form.get("decision");
+  if (decision === "reject") {
+    await env.LEADS.delete(pendingKey);
+    return page(200, "Rejected", `<p>The review for ${name} won't count.</p>`);
+  }
+  if (decision !== "approve") {
+    return page(400, "Please choose", "<p>Go back and press Approve or Reject.</p>");
+  }
+  const current = await env.LEADS.get(pending.key, "json");
+  if (current && current.at > review.at) {
+    await env.LEADS.delete(pendingKey);
+    return page(
+      200,
+      "Already replaced",
+      "<p>You approved a newer review from the same property, so that one stays.</p>",
+    );
+  }
+  await env.LEADS.put(pending.key, JSON.stringify(review), {
+    metadata: { stars: review.stars },
+  });
+  await env.LEADS.delete(pendingKey);
+  return page(
+    200,
+    "Approved",
+    `<p>${review.stars} of 5 now counts for ${name}. It can take a minute to show.</p>`,
+  );
+}
+
+function escapeHtml(text) {
+  return String(text ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function page(status, title, body) {
+  return new Response(
+    `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title} · First Sign</title>
+<style>
+body{font:17px/1.5 system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#1c1917}
+.comment{white-space:pre-wrap;overflow-wrap:anywhere;padding:1rem;background:#f5f5f4;border-radius:8px}
+button{font:inherit;padding:.7rem 1.2rem;margin:0 .5rem .5rem 0;border:1px solid #0f766e;border-radius:8px;background:#0f766e;color:#fff}
+.plain{background:#fff;color:#1c1917;border-color:#78716c}
+</style></head><body><h1>${title}</h1>${body}</body></html>`,
+    {
+      status,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "content-security-policy":
+          "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; " +
+          "base-uri 'none'; frame-ancestors 'none'",
+        "referrer-policy": "no-referrer",
+        "x-robots-tag": "noindex",
+      },
+    },
+  );
 }
 
 async function reviewPrefix(contractorId) {
   return `review:${await shortHash(contractorId)}:`;
 }
 
-/** A contractor's First Sign reviews: { average, count }. */
+/** A contractor's approved First Sign reviews: { average, count }. */
 async function loadRating(env, contractorId) {
   let found;
   try {
@@ -1412,6 +1584,7 @@ function health(env) {
     service: "first-sign-leads",
     missing_setup: missingSetup(env),
     admin_token_set: Boolean((env.ADMIN_TOKEN || "").trim()),
+    reviews_need_approval: true,
     google_reviews_set: Boolean((env.GOOGLE_PLACES_API_KEY || "").trim()),
   };
 }
@@ -1486,7 +1659,10 @@ export const testing = {
   serviceAreaOverlapsAddress,
   areaProblem,
   visitorAddress,
-  forgetLimits: () => inMemory.clear(),
+  forgetMemory: () => {
+    inMemory.clear();
+    turnsInMemory.clear();
+  },
   contractorEmail,
   ownerEmail,
   homeownerEmail,

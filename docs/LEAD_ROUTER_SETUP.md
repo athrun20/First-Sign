@@ -115,16 +115,26 @@ nobody who fits has both, the lead comes only to you.
 **First Sign reviews.** After the job, the homeowner opens **Profile → Your
 quote requests** on the device they used and gives 1 to 5 stars. Only someone
 whose request went to that contractor can rate them, once per property. Other
-homeowners see the average and the number of reviews. You get each review by
-email, with the comment.
+homeowners see the average and the number of reviews.
+
+**You approve each review.** A review counts only after you open the link in
+its email and press **Approve**. Search your inbox for the lead id to find the
+homeowner's request, and call them if you're unsure. Reject a review only when
+it's fake or not about a real job, never because the rating is low: hiding
+honest bad reviews misleads homeowners and can break consumer protection rules.
+A changed review needs approving again; until then the earlier one counts.
+
+**Taking turns.** When several contractors match a request equally well (same
+trades, and both by area or both without one), the one who has waited longest
+gets it. A new contractor goes first. Fire leads have their own turns.
 
 **Low scores.** Once 3 homeowners have rated a contractor and the average is
 under 3, they get a lead only when nobody else matches. Your copy of the lead
 says when that happened. The limits are `LOW_RATING` and `MIN_RATINGS` at the
 top of the worker.
 
-**Fake reviews.** The email names the key to delete in the `first-sign-leads`
-KV namespace. Remove a review only when it's fake, not because it's bad.
+**Approved by mistake?** In the `first-sign-leads` KV namespace, delete the key
+starting with `review:` that shows that lead id.
 
 **Google rating in the app (optional).** Create a key in Google Cloud with
 **Places API (New)** turned on, restrict it to that API, and save it on this

@@ -102,6 +102,15 @@ if (-not $SkipServerCheck) {
   if ($status -ne 400) {
     Stop-Build "AI_PHOTO_REVIEW_URL isn't running the First Sign review server (answer: $status). See docs/WEB_RELEASE.md, step 1."
   }
+  $limit = $null
+  try {
+    $limit = Invoke-RestMethod -Uri ($reviewBase -replace '/review$', '') -TimeoutSec 30
+  } catch { }
+  if ($null -eq $limit -or $null -eq $limit.PSObject.Properties["visitor_limit"]) {
+    Write-Host "The review server is an older version with no daily limit per visitor. Paste in the new server\gemini-review-worker.js." -ForegroundColor Yellow
+  } elseif (-not $limit.visitor_limit_saved) {
+    Write-Host "The review server's daily limit isn't saved yet. Add the LIMITS binding (docs/AI_PHOTO_REVIEW_SETUP.md)." -ForegroundColor Yellow
+  }
   Write-Host "Both servers are ready." -ForegroundColor Green
 }
 
