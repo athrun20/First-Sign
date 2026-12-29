@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../services/demo_mode_service.dart';
 import '../services/storage_exception.dart';
 import '../theme/app_lux.dart';
+import '../widgets/glass_panel.dart' show kRichEffects;
 import 'analysis_report_screen.dart';
 
 /// One-tap demo: paints a sample home, runs calibrated screening, opens report.
@@ -29,7 +30,11 @@ class _DemoModeScreenState extends State<DemoModeScreen>
       vsync: this,
       duration: const Duration(milliseconds: 1400),
     );
-    unawaited(_pulse.repeat(reverse: true));
+    if (kRichEffects) {
+      unawaited(_pulse.repeat(reverse: true));
+    } else {
+      _pulse.value = 0.5;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_run()));
   }
 
