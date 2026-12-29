@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import '../models/capture_models.dart';
 import '../services/capture_assistant_service.dart';
 import '../services/capture_draft_store.dart';
+import '../services/held_photo.dart';
 import '../services/photo_drop.dart';
 import '../services/photo_labeling.dart';
 import '../services/photo_quality_service.dart';
@@ -15,6 +16,7 @@ import '../services/storage_exception.dart';
 import '../theme/app_lux.dart';
 import '../widgets/closer_photo_tip.dart';
 import '../widgets/label_photos_sheet.dart';
+import '../widgets/photo_thumb.dart';
 import '../widgets/smart_capture_assistant.dart';
 import 'photo_review_screen.dart';
 
@@ -43,6 +45,7 @@ class GuidedCaptureScreen extends StatefulWidget {
     this.retakeMode = false,
     this.retakeFindingTitle,
     this.singlePhotoMode = false,
+    this.picker,
   });
 
   /// Pre-fill checklist from a previous capture (retake flow).
@@ -61,12 +64,15 @@ class GuidedCaptureScreen extends StatefulWidget {
   /// Quick Scan: one photo of any exterior area (bypasses full 6-shot checklist).
   final bool singlePhotoMode;
 
+  /// For tests.
+  final ImagePicker? picker;
+
   @override
   State<GuidedCaptureScreen> createState() => _GuidedCaptureScreenState();
 }
 
 class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
-  final _picker = ImagePicker();
+  late final _picker = widget.picker ?? ImagePicker();
 
   late List<CaptureSlot> _slots;
   final List<ExtraCloseup> _extraCloseups = [];
@@ -393,7 +399,23 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
     }
   }
 
-  Future<void> _assignToSlot(int index, XFile file) async {
+  /// Reads picked photos into memory right away, and says so when some
+  /// couldn't be opened. See [HeldPhoto].
+  Future<List<XFile>> _hold(List<XFile> files) async {
+    final held = await HeldPhoto.holdAll(files);
+    if (held.failed > 0 && mounted) {
+      _toast(
+        HeldPhoto.failedMessage(held.failed),
+        duration: const Duration(seconds: 10),
+      );
+    }
+    return held.photos;
+  }
+
+  Future<void> _assignToSlot(int index, XFile picked) async {
+    final held = await _hold([picked]);
+    if (held.isEmpty || !mounted) return;
+    final file = held.first;
     final quality = await PhotoQualityService.check(file);
     if (!mounted) return;
 
@@ -462,7 +484,10 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
     }
   }
 
-  Future<void> _addExtraCloseup(XFile file) async {
+  Future<void> _addExtraCloseup(XFile picked) async {
+    final held = await _hold([picked]);
+    if (held.isEmpty || !mounted) return;
+    final file = held.first;
     final quality = await PhotoQualityService.check(file);
     if (!mounted) return;
 
@@ -723,12 +748,16 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
   /// Checks a batch of photos, asks once which side each one shows, then
   /// places them. Quality notes show in that one sheet instead of a dialog
   /// per photo.
-  Future<void> _labelAndPlace(List<XFile> files) async {
-    if (files.isEmpty) return;
+  Future<void> _labelAndPlace(List<XFile> chosen) async {
+    if (chosen.isEmpty) return;
+    var files = <XFile>[];
     final picked = <PickedPhoto>[];
     await _withBusy(
-      files.length == 1 ? 'Checking photo…' : 'Checking ${files.length} photos…',
+      chosen.length == 1
+          ? 'Checking photo…'
+          : 'Checking ${chosen.length} photos…',
       () async {
+        files = await _hold(chosen);
         for (final f in files) {
           picked.add(
             PickedPhoto(file: f, quality: await PhotoQualityService.check(f)),
@@ -737,7 +766,7 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
       },
     );
     if (!mounted) return;
-    if (picked.length != files.length) return;
+    if (picked.isEmpty || picked.length != files.length) return;
 
     final checklist = [for (final s in _slots) s.def];
     final filled = <CaptureShotId>{
@@ -821,7 +850,8 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
           maxWidth: kIsWeb ? null : 2400,
           requestFullMetadata: false,
         );
-        for (final f in files) {
+        // All of them first: each one below can wait on a question.
+        for (final f in await _hold(files)) {
           if (!mounted) return;
           await _addExtraCloseup(f);
         }
@@ -945,11 +975,15 @@ class _GuidedCaptureScreenState extends State<GuidedCaptureScreen> {
     );
   }
 
-  void _toast(String message) {
+  void _toast(
+    String message, {
+    Duration duration = const Duration(seconds: 4),
+  }) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message, style: GoogleFonts.inter()),
         behavior: SnackBarBehavior.floating,
+        duration: duration,
       ),
     );
   }
@@ -1941,7 +1975,7 @@ class _SlotTile extends StatelessWidget {
                         ),
                         clipBehavior: Clip.antiAlias,
                         child: hasPhoto
-                            ? _Thumb(photo: slot.photo!)
+                            ? PhotoThumb(photo: slot.photo!)
                             : Center(
                                 child: Text(
                                   '${index + 1}',
@@ -2042,36 +2076,6 @@ class _SlotTile extends StatelessWidget {
   }
 }
 
-class _Thumb extends StatelessWidget {
-  const _Thumb({required this.photo});
-  final XFile photo;
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<Uint8List>(
-      future: photo.readAsBytes(),
-      builder: (context, snap) {
-        if (!snap.hasData) {
-          return const Center(
-            child: SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          );
-        }
-        return Image.memory(
-          snap.data!,
-          fit: BoxFit.cover,
-          width: double.infinity,
-          height: double.infinity,
-          gaplessPlayback: true,
-        );
-      },
-    );
-  }
-}
-
 class _ExtraThumb extends StatelessWidget {
   const _ExtraThumb({required this.photo, required this.onRemove});
   final XFile photo;
@@ -2089,7 +2093,7 @@ class _ExtraThumb extends StatelessWidget {
             border: Border.all(color: AppLux.border),
           ),
           clipBehavior: Clip.antiAlias,
-          child: _Thumb(photo: photo),
+          child: PhotoThumb(photo: photo),
         ),
         Positioned(
           top: 4,

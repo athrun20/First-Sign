@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../models/twin_zone.dart';
 import '../theme/app_lux.dart';
+import 'glass_panel.dart' show kRichEffects;
 
 export '../models/twin_zone.dart';
 
@@ -53,6 +54,7 @@ class DigitalTwinHouse extends StatefulWidget {
     this.markedZones = const {},
     this.zoneLevels,
     this.pins = const [],
+    this.animate = kRichEffects,
   });
 
   final double size;
@@ -73,6 +75,9 @@ class DigitalTwinHouse extends StatefulWidget {
 
   /// Numbered pins, one per finding, drawn on their area (diagram mode).
   final List<TwinPin> pins;
+
+  /// Off on the web: every frame would redraw the whole house, blurs included.
+  final bool animate;
 
   bool get isDiagram => zoneLevels != null;
 
@@ -104,37 +109,44 @@ class _DigitalTwinHouseState extends State<DigitalTwinHouse>
       vsync: this,
       duration: const Duration(seconds: 7),
     );
-    if (widget.autoRotate) unawaited(_yaw.repeat(reverse: true));
+    if (widget.autoRotate && widget.animate) {
+      unawaited(_yaw.repeat(reverse: true));
+    }
 
     _float = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 4200),
     );
-    unawaited(_float.repeat(reverse: true));
 
     _scan = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 9000),
     );
-    unawaited(_scan.repeat());
 
     _pulse = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2800),
     );
-    unawaited(_pulse.repeat(reverse: true));
 
     _ring = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 14),
     );
-    unawaited(_ring.repeat());
+
+    if (widget.animate) {
+      unawaited(_float.repeat(reverse: true));
+      unawaited(_scan.repeat());
+      unawaited(_pulse.repeat(reverse: true));
+      unawaited(_ring.repeat());
+    } else {
+      _pulse.value = 0.5;
+    }
   }
 
   @override
   void didUpdateWidget(covariant DigitalTwinHouse oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.autoRotate && !_yaw.isAnimating) {
+    if (widget.autoRotate && widget.animate && !_yaw.isAnimating) {
       unawaited(_yaw.repeat(reverse: true));
     } else if (!widget.autoRotate && _yaw.isAnimating) {
       _yaw.stop();

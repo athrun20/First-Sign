@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
@@ -7,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import '../models/capture_models.dart';
 import '../services/photo_labeling.dart';
 import '../theme/app_lux.dart';
+import 'photo_thumb.dart';
 
 /// A photo picked in a batch, with its on-device quality check.
 class PickedPhoto {
@@ -66,13 +65,11 @@ class LabelPhotosSheet extends StatefulWidget {
 
 class _LabelPhotosSheetState extends State<LabelPhotosSheet> {
   late List<PhotoTarget> _targets;
-  late final List<Future<Uint8List>> _bytes;
 
   @override
   void initState() {
     super.initState();
     _targets = [...widget.initial];
-    _bytes = [for (final p in widget.photos) p.file.readAsBytes()];
   }
 
   int get _usedCount =>
@@ -190,30 +187,7 @@ class _LabelPhotosSheetState extends State<LabelPhotosSheet> {
             border: Border.all(color: AppLux.border),
           ),
           clipBehavior: Clip.antiAlias,
-          child: FutureBuilder<Uint8List>(
-            future: _bytes[i],
-            builder: (context, snap) {
-              final data = snap.data;
-              if (data == null) {
-                return const Center(
-                  child: SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                );
-              }
-              return Image.memory(
-                data,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                errorBuilder: (_, _, _) => const Icon(
-                  Icons.image_not_supported_outlined,
-                  color: AppLux.muted,
-                ),
-              );
-            },
-          ),
+          child: PhotoThumb(photo: photo.file),
         ),
         const SizedBox(width: 12),
         Expanded(

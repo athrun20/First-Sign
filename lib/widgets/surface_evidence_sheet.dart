@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart';
 import '../legal/cost_copy.dart';
 import '../models/analysis_models.dart';
 import '../services/finding_retake_service.dart';
+import 'glass_panel.dart' show kRichEffects;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Public types
@@ -301,7 +302,12 @@ class _SurfaceEvidenceSheetState extends State<_SurfaceEvidenceSheet>
       vsync: this,
       duration: const Duration(milliseconds: 2000),
     );
-    unawaited(_pulse.repeat(reverse: true));
+    // Pulsing redraws the photo and its blurred highlight on every frame.
+    if (kRichEffects) {
+      unawaited(_pulse.repeat(reverse: true));
+    } else {
+      _pulse.value = 0.5;
+    }
     _overlayFade = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 700),
@@ -2172,8 +2178,15 @@ class _PhotoFillState extends State<_PhotoFill> {
             ),
           );
         }
-        return Image.memory(
-          snapshot.data!,
+        return Image(
+          // Sharp when zoomed, without holding a full camera photo in
+          // graphics memory. See PhotoThumb.
+          image: ResizeImage(
+            MemoryImage(snapshot.data!),
+            width: 2048,
+            height: 2048,
+            policy: ResizeImagePolicy.fit,
+          ),
           fit: BoxFit.cover,
           width: double.infinity,
           height: double.infinity,
