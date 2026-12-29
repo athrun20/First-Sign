@@ -16,6 +16,7 @@ import '../services/storage_exception.dart';
 import '../theme/app_lux.dart';
 import '../widgets/closer_photo_tip.dart';
 import '../widgets/label_photos_sheet.dart';
+import '../widgets/photo_thumb.dart';
 import '../widgets/smart_capture_assistant.dart';
 import 'photo_review_screen.dart';
 
@@ -1974,7 +1975,7 @@ class _SlotTile extends StatelessWidget {
                         ),
                         clipBehavior: Clip.antiAlias,
                         child: hasPhoto
-                            ? _Thumb(photo: slot.photo!)
+                            ? PhotoThumb(photo: slot.photo!)
                             : Center(
                                 child: Text(
                                   '${index + 1}',
@@ -2075,36 +2076,6 @@ class _SlotTile extends StatelessWidget {
   }
 }
 
-class _Thumb extends StatelessWidget {
-  const _Thumb({required this.photo});
-  final XFile photo;
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<Uint8List>(
-      future: photo.readAsBytes(),
-      builder: (context, snap) {
-        if (!snap.hasData) {
-          return const Center(
-            child: SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          );
-        }
-        return Image.memory(
-          snap.data!,
-          fit: BoxFit.cover,
-          width: double.infinity,
-          height: double.infinity,
-          gaplessPlayback: true,
-        );
-      },
-    );
-  }
-}
-
 class _ExtraThumb extends StatelessWidget {
   const _ExtraThumb({required this.photo, required this.onRemove});
   final XFile photo;
@@ -2122,7 +2093,7 @@ class _ExtraThumb extends StatelessWidget {
             border: Border.all(color: AppLux.border),
           ),
           clipBehavior: Clip.antiAlias,
-          child: _Thumb(photo: photo),
+          child: PhotoThumb(photo: photo),
         ),
         Positioned(
           top: 4,

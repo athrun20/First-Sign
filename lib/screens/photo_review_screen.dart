@@ -365,7 +365,7 @@ class _PhotoReviewScreenState extends State<PhotoReviewScreen> {
                   children: [
                     AspectRatio(
                       aspectRatio: 4 / 3,
-                      child: PhotoThumb(photo: shot.file),
+                      child: PhotoThumb(photo: shot.file, maxSide: 1280),
                     ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
