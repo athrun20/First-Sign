@@ -103,7 +103,11 @@ abstract final class _HomeLux {
 
 /// Premium FirstSign Home (Intro) — emotional first impression, no score dial.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.animate = kRichEffects});
+
+  /// Off on the web: the button glow and drifting background would redraw the
+  /// whole screen, blurred shadows included, on every frame.
+  final bool animate;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -142,12 +146,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       vsync: this,
       duration: const Duration(milliseconds: 2800),
     );
-    unawaited(_ctaPulse.repeat(reverse: true));
     _ambient = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 9000),
     );
-    unawaited(_ambient.repeat(reverse: true));
+    if (widget.animate) {
+      unawaited(_ctaPulse.repeat(reverse: true));
+      unawaited(_ambient.repeat(reverse: true));
+    } else {
+      _ctaPulse.value = 0.5;
+      _ambient.value = 0.5;
+    }
 
     Animation<double> slot(double begin, double end) {
       return CurvedAnimation(
