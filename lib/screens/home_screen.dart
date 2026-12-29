@@ -16,6 +16,7 @@ import '../services/lead_store.dart';
 import '../services/onboarding_store.dart';
 import '../services/report_store.dart';
 import '../widgets/brand_mark.dart';
+import '../theme/web_shadows.dart';
 import '../widgets/glass_panel.dart';
 import '../widgets/onboarding_sheet.dart';
 
@@ -42,7 +43,7 @@ abstract final class _HomeLux {
 
   static const cardRadius = 24.0;
 
-  static List<BoxShadow> softShadow({double intensity = 1}) => [
+  static List<BoxShadow> softShadow({double intensity = 1}) => webShadows([
         BoxShadow(
           color: navy.withValues(alpha: 0.06 * intensity),
           blurRadius: 34,
@@ -53,9 +54,9 @@ abstract final class _HomeLux {
           blurRadius: 24,
           offset: const Offset(0, 8),
         ),
-      ];
+      ]);
 
-  static List<BoxShadow> cardShadow({double intensity = 1}) => [
+  static List<BoxShadow> cardShadow({double intensity = 1}) => webShadows([
         BoxShadow(
           color: navy.withValues(alpha: 0.05 * intensity),
           blurRadius: 22,
@@ -66,9 +67,9 @@ abstract final class _HomeLux {
           blurRadius: 4,
           offset: const Offset(0, 1),
         ),
-      ];
+      ]);
 
-  static List<BoxShadow> ctaGlow({double t = 0}) => [
+  static List<BoxShadow> ctaGlow({double t = 0}) => webShadows([
         BoxShadow(
           color: emerald.withValues(alpha: 0.32 + t * 0.14),
           blurRadius: 24 + t * 12,
@@ -79,7 +80,7 @@ abstract final class _HomeLux {
           blurRadius: 40 + t * 10,
           offset: const Offset(0, 14),
         ),
-      ];
+      ]);
 
   static BoxDecoration glassCard({double radius = cardRadius}) => BoxDecoration(
         color: glass,
@@ -154,7 +155,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       unawaited(_ctaPulse.repeat(reverse: true));
       unawaited(_ambient.repeat(reverse: true));
     } else {
-      _ctaPulse.value = 0.5;
       _ambient.value = 0.5;
     }
 
@@ -807,13 +807,13 @@ class _LivingDashboardHero extends StatelessWidget {
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   color: statusColor,
-                                  boxShadow: [
+                                  boxShadow: webShadows([
                                     BoxShadow(
                                       color: statusColor.withValues(alpha: 0.35),
                                       blurRadius: 7,
                                       spreadRadius: 0.4,
                                     ),
-                                  ],
+                                  ]),
                                 ),
                               ),
                               const SizedBox(width: 12),
@@ -1037,13 +1037,13 @@ class _CompactHealthScore extends StatelessWidget {
         color: _HomeLux.surface.withValues(alpha: 0.88),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: accent.withValues(alpha: 0.2), width: 1),
-        boxShadow: [
+        boxShadow: webShadows([
           BoxShadow(
             color: accent.withValues(alpha: 0.06),
             blurRadius: 12,
             offset: const Offset(0, 4),
           ),
-        ],
+        ]),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,

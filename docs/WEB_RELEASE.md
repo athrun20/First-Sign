@@ -71,3 +71,10 @@ new address.
   other websites can't call them. It takes one address, so the app run from
   your own computer in Edge stops working with them while it is set.
 - Reports are saved in each visitor's browser only.
+
+## If a phone shows a garbled screen
+
+Torn shapes or stretched text usually come from the phone's graphics chip, not
+from the app. To check, open the site with `/?draw=cpu` added to its address.
+That draws everything without the chip, so it is slower. If the screen is clean
+that way, the chip is the cause; note the phone model and Chrome version.
