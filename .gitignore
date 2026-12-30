@@ -64,3 +64,8 @@ app.*.map.json
 # Lead server contractor list (real names, emails and phone numbers)
 /contractors.json
 /server/contractors.json
+
+# Solar API coverage test (scripts/solar_coverage_test.ps1): key and your own homes
+/scripts/solar_api_key.local.txt
+/scripts/solar_test_points.local.csv
+/scripts/solar_test_results.local.csv
