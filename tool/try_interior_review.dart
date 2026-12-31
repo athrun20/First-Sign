@@ -13,6 +13,7 @@
 // Keys come from the GEMINI_API_KEY / ANTHROPIC_API_KEY environment
 // variables, or from the same formspree.env.json file the app uses.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -30,6 +31,16 @@ const _claudeApiVersion = '2026-10-21';
 const _geminiApiBase =
     'https://generativelanguage.googleapis.com/v1beta/models';
 const _photoExtensions = {'.jpg', '.jpeg', '.png', '.webp'};
+
+/// Waits before each extra try when the service is busy or over its
+/// per-minute limit. Five tries in all, a little under two minutes.
+const _retryDelays = [
+  Duration(seconds: 5),
+  Duration(seconds: 15),
+  Duration(seconds: 30),
+  Duration(seconds: 60),
+];
+const _requestTimeout = Duration(seconds: 180);
 
 Future<void> main(List<String> args) async {
   final options = _parseArgs(args);
@@ -341,10 +352,12 @@ Future<String> _askGemini(
   for (final m in models) {
     var legacy = false;
     for (var tries = 0; tries < 2; tries++) {
-      r = await client.post(
+      r = await _postWithRetries(
+        client,
+        'Gemini ($m)',
         Uri.parse('$_geminiApiBase/$m:generateContent'),
-        headers: {'content-type': 'application/json', 'x-goog-api-key': key},
-        body: jsonEncode(body(legacy)),
+        {'content-type': 'application/json', 'x-goog-api-key': key},
+        jsonEncode(body(legacy)),
       );
       final b = r.body.toLowerCase();
       final rejectsFormat =
@@ -355,7 +368,10 @@ Future<String> _askGemini(
       if (!rejectsFormat || legacy) break;
       legacy = true;
     }
-    if (r!.statusCode != 404) break;
+    if (r!.statusCode != 404 && !_isBusy(r.statusCode)) break;
+    if (m != models.last) {
+      stdout.writeln('  $m did not answer; trying ${models[models.indexOf(m) + 1]}.');
+    }
   }
   if (r!.statusCode != 200) {
     throw HttpException('Gemini answered ${r.statusCode}: ${_short(r.body)}');
@@ -384,14 +400,16 @@ Future<String> _askClaude(
   String key,
   String model,
 ) async {
-  final r = await client.post(
+  final r = await _postWithRetries(
+    client,
+    'Claude',
     Uri.parse('https://api.anthropic.com/v1/messages'),
-    headers: {
+    {
       'content-type': 'application/json',
       'x-api-key': key,
       'anthropic-version': _claudeApiVersion,
     },
-    body: jsonEncode({
+    jsonEncode({
       'model': model,
       'max_tokens': 16000,
       'system': InteriorReview.systemPrompt,
@@ -438,6 +456,83 @@ Future<String> _askClaude(
     for (final c in content.whereType<Map>())
       if (c['type'] == 'text' && c['text'] is String) c['text'] as String,
   ].join();
+}
+
+/// Status codes that mean the service is busy, failing for now, or over a
+/// per-minute limit, so the same request may work a little later.
+bool _isBusy(int code) =>
+    code == 429 || code == 500 || code == 502 || code == 503 || code == 504;
+
+/// Posts [body], trying again after each of [_retryDelays] while the service
+/// is busy or the connection fails. Returns the last answer, busy or not.
+Future<http.Response> _postWithRetries(
+  http.Client client,
+  String service,
+  Uri uri,
+  Map<String, String> headers,
+  String body,
+) async {
+  final tries = _retryDelays.length + 1;
+  for (var attempt = 1; ; attempt++) {
+    final last = attempt >= tries;
+    try {
+      final r = await client
+          .post(uri, headers: headers, body: body)
+          .timeout(_requestTimeout);
+      if (!_isBusy(r.statusCode) || last) return r;
+      await _waitToRetry(
+        service,
+        r.statusCode == 429
+            ? 'is over its usage limit for now (429)'
+            : 'is busy (${r.statusCode})',
+        attempt,
+        tries,
+        _retryAfter(r),
+      );
+    } on TimeoutException {
+      if (last) rethrow;
+      await _waitToRetry(service, 'took too long to answer', attempt, tries);
+    } on http.ClientException catch (e) {
+      if (last) rethrow;
+      await _waitToRetry(
+        service,
+        'could not be reached (${e.message})',
+        attempt,
+        tries,
+      );
+    } on SocketException catch (e) {
+      if (last) rethrow;
+      await _waitToRetry(
+        service,
+        'could not be reached (${e.message})',
+        attempt,
+        tries,
+      );
+    }
+  }
+}
+
+Future<void> _waitToRetry(
+  String service,
+  String problem,
+  int attempt,
+  int tries, [
+  Duration? asked,
+]) {
+  final wait = asked ?? _retryDelays[attempt - 1];
+  stdout.writeln(
+    '  $service $problem. Trying again in ${wait.inSeconds}s '
+    '(try ${attempt + 1} of $tries).',
+  );
+  return Future<void>.delayed(wait);
+}
+
+/// The wait a busy service asks for in its Retry-After header, if it gives
+/// one in seconds and it is no more than two minutes.
+Duration? _retryAfter(http.Response r) {
+  final seconds = int.tryParse(r.headers['retry-after']?.trim() ?? '');
+  if (seconds == null || seconds < 1 || seconds > 120) return null;
+  return Duration(seconds: seconds);
 }
 
 /// Prints the answer and returns the titles it found.

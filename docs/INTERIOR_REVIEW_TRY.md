@@ -24,6 +24,8 @@ Options:
 - `--model <name>` picks a model.
 - `--env <file>` reads keys from another file.
 
+When Gemini or Claude is busy (errors 429, 500, 502, 503 or 504) or the connection drops, the tool waits and tries again, up to five tries over about two minutes. If a Gemini model is still busy after that, it moves on to the next Gemini model, unless you picked one with `--model`.
+
 For each scan, the tool prints the AI's note on every photo, then each finding with its severity, confidence, likely cause and cost range. Findings that would start the planned water-damage safety mode are marked `[SAFETY]`.
 
 ## Build a test set
