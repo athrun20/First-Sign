@@ -32,8 +32,10 @@ abstract final class InteriorReview {
         'Small round bumps over nails or screws, or lines where drywall tape shows through paint.',
     'Warped / Water-Damaged Flooring':
         'Floorboards that cup, buckle or lift, stained or swollen flooring, or lifting tile.',
+    'Hole or Unsafe Floor':
+        'A hole in the floor, missing boards you could step through, or a floor that sags or looks unsafe to walk on.',
     'Damaged Floor or Subfloor':
-        'Holes, rotted or missing boards, or a floor that dips or looks unsafe to walk on.',
+        'Rotted, soft-looking, cracked or broken floorboards or subfloor, with no hole and nothing that looks unsafe.',
     'Swollen Baseboard or Trim':
         'Baseboard, door casing or trim that is swollen, split, stained or pulling away near the floor.',
     'Basement Wall Seepage / Mineral Deposits':
@@ -77,6 +79,7 @@ abstract final class InteriorReview {
     'Active Leak / Dripping Water',
     'Sagging or Bulging Ceiling',
     'Water Near Outlets or Wiring',
+    'Hole or Unsafe Floor',
   };
 
   /// Findings that get no dollar range: the real cost depends on what a pro
@@ -103,11 +106,13 @@ Indoor photos are often dim. Shadows, lamp light, flash glare, ceiling texture (
 
 A photo cannot show whether a surface is wet now, whether moisture is inside a wall, or what is behind drywall. Report Active Leak / Dripping Water only when you can see dripping, running or pooled water, or a clear wet sheen. Otherwise describe a stain as a stain, and say in what_i_see when only a moisture check by a pro can tell whether it is still active. Never say mold is confirmed: use Possible Mold or Mildew and say a pro or a test can confirm it.
 
-A ceiling that visibly droops or bulges is High: it can hold water and fall. Water touching or right next to an outlet, switch, light or wiring is High. Say plainly in what_i_see why each of these is urgent.
+A ceiling that visibly droops or bulges is High: it can hold water and fall. Water touching or right next to an outlet, switch, light or wiring is High. A hole in the floor, or a floor that sags or looks unsafe to walk on, is Hole or Unsafe Floor and High: someone can fall through it. Say plainly in what_i_see why each of these is urgent.
 
 Before listing findings, write photo_notes: one short line for each photo, in order, saying what room or surface it shows and what damage you see, or "no damage seen". For each photo, check the ceiling, the walls, the floor and baseboards, windows and sills, and any pipes or fixtures you can see.
 
 Use Wall Water Stain / Bubbling Paint only when you can see water marks, tide lines or bubbling; paint that is simply flaking is Peeling / Flaking Interior Paint, and plaster or drywall that has fallen away is Damaged / Missing Plaster or Drywall. A photo that shows a porch, garage or shed still counts; say in location which space it is.
+
+Do not call a repair structural unless you can see framing, beams, joists or a wall or floor that has shifted; plaster that fell off brick is a surface repair until a pro says otherwise.
 
 After writing photo_notes, make sure every damage you noted has a finding. Report each separately damaged spot as its own finding, even when one leak explains several. For example, a ceiling stain and a warped floor below it are two findings, each with its own photo_number.
 
@@ -117,7 +122,7 @@ $catalog
 For each finding, give likely_cause: where the water or damage most likely comes from, judged only from what the photos show (for example a stain on a top-floor ceiling points to the roof, a stain under a bathroom points to plumbing, fog between window panes points to the window). Use unknown when the photos don't show enough, and not_water_related for damage such as a settlement crack or nail pops.
 
 Severity:
-- High: water damage that is active or can get worse quickly, a sagging ceiling, or water near electrical.
+- High: water damage that is active or can get worse quickly, a sagging ceiling, water near electrical, or an unsafe floor.
 - Medium: a real problem to fix this season, such as a clear stain or warped flooring.
 - Low: wear or a cosmetic issue to watch or plan for.
 

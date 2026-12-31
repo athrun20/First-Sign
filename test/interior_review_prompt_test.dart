@@ -16,8 +16,9 @@ void main() {
         'Damaged / Missing Plaster or Drywall',
         'Damaged Floor or Subfloor',
         'Broken / Damaged Window (Indoor View)',
+        'Hole or Unsafe Floor',
       ]));
-      expect(InteriorReview.findingCatalog, hasLength(20));
+      expect(InteriorReview.findingCatalog, hasLength(21));
     });
 
     test('shares no title with the exterior list', () {
@@ -37,6 +38,7 @@ void main() {
         InteriorReview.unpricedTitles,
         containsAll(InteriorReview.safetyTitles),
       );
+      expect(InteriorReview.safetyTitles, contains('Hole or Unsafe Floor'));
     });
   });
 
