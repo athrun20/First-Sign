@@ -40,7 +40,7 @@ const _retryDelays = [
   Duration(seconds: 30),
   Duration(seconds: 60),
 ];
-const _requestTimeout = Duration(seconds: 180);
+const _requestTimeout = Duration(seconds: 120);
 
 Future<void> main(List<String> args) async {
   final options = _parseArgs(args);
@@ -285,6 +285,7 @@ Future<Map<String, dynamic>> _review(
   final images = <({String caption, String data})>[];
   for (var i = 0; i < scan.photos.length; i++) {
     final p = scan.photos[i];
+    stdout.writeln('  Preparing photo ${i + 1} of ${scan.photos.length}...');
     final label = p.label.trim();
     images.add((
       caption: 'Photo ${i + 1}${label.isEmpty ? '' : ' (labeled "$label")'}:',
@@ -475,6 +476,10 @@ Future<http.Response> _postWithRetries(
   final tries = _retryDelays.length + 1;
   for (var attempt = 1; ; attempt++) {
     final last = attempt >= tries;
+    stdout.writeln(
+      '  Sent to $service. Waiting for its answer, which can take a minute '
+      'or two...',
+    );
     try {
       final r = await client
           .post(uri, headers: headers, body: body)
