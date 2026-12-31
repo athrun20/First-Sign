@@ -122,6 +122,23 @@ function Round-Dollars([double]$v) {
 
 $sqftPerM2 = 10.7639
 
+# ---------- Check the Solar API key once before the loop ----------
+# Any point works: a building back, or NOT_FOUND, both mean the key and API are fine.
+$geoDeniedShown = $false
+try {
+  $null = Invoke-RestMethod -Method Get -Uri ("https://solar.googleapis.com/v1/buildingInsights:findClosest?location.latitude=40.9051&location.longitude=-74.2107&requiredQuality=MEDIUM&key=" + $apiKey)
+  Write-Host "Solar API key check: OK" -ForegroundColor Green
+} catch {
+  $e = Get-ErrorInfo $_
+  if ($e.code -eq "NOT_FOUND") {
+    Write-Host "Solar API key check: OK" -ForegroundColor Green
+  } else {
+    Write-Host ("Solar API key check failed: " + $e.code + " - " + $e.message) -ForegroundColor Yellow
+    Write-Host "Fix: enable Solar API, add it to the key's API restrictions, make sure billing is on, wait 5 minutes." -ForegroundColor Yellow
+  }
+}
+Write-Host ""
+
 # ---------- Run ----------
 $results = @()
 $i = 0
@@ -153,7 +170,16 @@ foreach ($p in $points) {
     }
     if ($geo.status -ne "OK") {
       $row.status = "GEOCODE_" + $geo.status
-      if ($geo.status -eq "REQUEST_DENIED") { $row.note = "Enable Geocoding API on the key, or use lat/lng instead" }
+      if ($geo.status -eq "REQUEST_DENIED") {
+        $row.note = "Geocoding API refused the key"
+        if ($geo.error_message) { $row.note += ": " + (([string]$geo.error_message) -replace 'AIza[0-9A-Za-z_\-]+', '***') }
+        if (-not $geoDeniedShown) {
+          $geoDeniedShown = $true
+          Write-Host ("  Google says: " + $row.note) -ForegroundColor Yellow
+          Write-Host "  Fix: enable Geocoding API, add it to the key's API restrictions, wait 5 minutes, run again." -ForegroundColor Yellow
+          Write-Host "  Rows with lat,lng in your own file still get checked." -ForegroundColor Yellow
+        }
+      }
       $results += [pscustomobject]$row; continue
     }
     $hit = $geo.results[0]
