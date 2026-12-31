@@ -19,7 +19,11 @@ abstract final class InteriorReview {
     'Ceiling Water Stain':
         'A brown, yellow or ringed stain on a ceiling, with no sagging.',
     'Wall Water Stain / Bubbling Paint':
-        'Water stains on a wall, or paint that bubbles, blisters or peels from moisture.',
+        'Water stains, tide lines or bubbling paint on a wall that show water got in.',
+    'Peeling / Flaking Interior Paint':
+        'Paint flaking or peeling off walls, ceilings or trim, with no clear sign of water.',
+    'Damaged / Missing Plaster or Drywall':
+        'Plaster or drywall crumbled, broken, holed or fallen away, showing brick, lath or studs.',
     'Possible Mold or Mildew':
         'Dark spotted or fuzzy growth on a wall, ceiling, grout, window frame or wood.',
     'Drywall Crack':
@@ -28,10 +32,14 @@ abstract final class InteriorReview {
         'Small round bumps over nails or screws, or lines where drywall tape shows through paint.',
     'Warped / Water-Damaged Flooring':
         'Floorboards that cup, buckle or lift, stained or swollen flooring, or lifting tile.',
+    'Damaged Floor or Subfloor':
+        'Holes, rotted or missing boards, or a floor that dips or looks unsafe to walk on.',
     'Swollen Baseboard or Trim':
         'Baseboard, door casing or trim that is swollen, split, stained or pulling away near the floor.',
     'Basement Wall Seepage / Mineral Deposits':
         'Damp patches, water lines or white crusty deposits on a basement or foundation wall.',
+    'Broken / Damaged Window (Indoor View)':
+        'Cracked, broken, missing or boarded glass, or a window frame that is broken, seen from inside.',
     'Window Condensation / Sill Rot':
         'Fog or water between or on window panes, or a stained, soft or rotting window sill.',
     'Visible Plumbing Leak':
@@ -99,7 +107,9 @@ A ceiling that visibly droops or bulges is High: it can hold water and fall. Wat
 
 Before listing findings, write photo_notes: one short line for each photo, in order, saying what room or surface it shows and what damage you see, or "no damage seen". For each photo, check the ceiling, the walls, the floor and baseboards, windows and sills, and any pipes or fixtures you can see.
 
-Report each separately damaged spot as its own finding, even when one leak explains several. For example, a ceiling stain and a warped floor below it are two findings, each with its own photo_number.
+Use Wall Water Stain / Bubbling Paint only when you can see water marks, tide lines or bubbling; paint that is simply flaking is Peeling / Flaking Interior Paint, and plaster or drywall that has fallen away is Damaged / Missing Plaster or Drywall. A photo that shows a porch, garage or shed still counts; say in location which space it is.
+
+After writing photo_notes, make sure every damage you noted has a finding. Report each separately damaged spot as its own finding, even when one leak explains several. For example, a ceiling stain and a warped floor below it are two findings, each with its own photo_number.
 
 Pick each finding's title from this list, choosing the most specific title that fits what you see:
 $catalog

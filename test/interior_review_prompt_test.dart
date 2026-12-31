@@ -12,8 +12,12 @@ void main() {
         'Possible Mold or Mildew',
         'Visible Plumbing Leak',
         'Water Near Outlets or Wiring',
+        'Peeling / Flaking Interior Paint',
+        'Damaged / Missing Plaster or Drywall',
+        'Damaged Floor or Subfloor',
+        'Broken / Damaged Window (Indoor View)',
       ]));
-      expect(InteriorReview.findingCatalog, hasLength(16));
+      expect(InteriorReview.findingCatalog, hasLength(20));
     });
 
     test('shares no title with the exterior list', () {
@@ -50,6 +54,10 @@ void main() {
         expect(prompt, contains(title), reason: title);
       }
       expect(prompt, contains('shows_home_interior'));
+    });
+
+    test('asks for a finding for every damage it notes', () {
+      expect(prompt, contains('make sure every damage you noted has a finding'));
     });
 
     test('does not let the model confirm mold or wetness from a photo', () {
