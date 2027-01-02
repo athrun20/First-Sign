@@ -69,3 +69,10 @@ app.*.map.json
 /scripts/solar_api_key.local.txt
 /scripts/solar_test_points.local.csv
 /scripts/solar_test_results.local.csv
+
+# Indoor photos for trying the interior review (docs/INTERIOR_REVIEW_TRY.md).
+# Real rooms are private, so they stay on your computer.
+/interior_test_set/
+/room_test_set/
+interior_review_result.json
+interior_review_results.csv
