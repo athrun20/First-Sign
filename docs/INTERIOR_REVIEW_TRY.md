@@ -23,6 +23,12 @@ Options:
 - `--provider gemini` or `--provider claude` picks the service (default: whichever key is set, Gemini first).
 - `--model <name>` picks a model.
 - `--env <file>` reads keys from another file.
+- `--pace <seconds>` waits this long between rooms (default 15), to stay under the free tier's requests a minute.
+- `--redo` reviews rooms again even when they already have a saved result.
+
+Each room's answer is saved as `interior_review_result.json` in its folder, and the next run skips rooms that already have one, so a run that stops partway can be finished later without redoing anything. Every run also writes `interior_review_results.csv` in the test set folder: one row per room with its findings, whether any is a safety finding, and what it missed or added against the manifest.
+
+When Gemini says its free requests for the day are used up, the tool stops instead of trying the remaining rooms. The daily limit resets at midnight Pacific time (3 AM Eastern); run the same command again after that.
 
 When Gemini or Claude is busy (errors 429, 500, 502, 503 or 504) or the connection drops, the tool waits and tries again, up to five tries over about two minutes. If a Gemini model is still busy after that, it moves on to the next Gemini model, unless you picked one with `--model`.
 
@@ -30,7 +36,7 @@ For each scan, the tool prints the AI's note on every photo, then each finding w
 
 ## Build a test set
 
-Put the photos in a folder named `interior_test_set` in the project folder. Git ignores that folder, so the photos stay on your computer.
+Put the photos in a folder named `interior_test_set` (or `room_test_set`) in the project folder. Git ignores both, and the saved results, so the photos stay on your computer.
 
 Make one folder per scan, the way a homeowner would send them (1 to 8 photos each):
 

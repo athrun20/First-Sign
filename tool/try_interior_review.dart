@@ -3,7 +3,13 @@
 // Usage (from the project root, after `flutter pub get`):
 //
 //   dart run tool/try_interior_review.dart <folder> [--provider gemini|claude]
-//       [--model <name>] [--env formspree.env.json]
+//       [--model <name>] [--env formspree.env.json] [--pace <seconds>] [--redo]
+//
+// Each room's answer is saved as interior_review_result.json in its folder,
+// and a later run skips rooms that already have one (--redo reviews them
+// again). A summary of every room goes to interior_review_results.csv in
+// <folder>. When Gemini's free requests for the day run out, the tool stops
+// and the next run picks up where it left off.
 //
 // <folder> is either one scan (a folder of photos) or a test set (a folder of
 // scan folders). A scan folder may hold a manifest.json with the photos'
@@ -47,7 +53,8 @@ Future<void> main(List<String> args) async {
   if (options == null) {
     stderr.writeln(
       'Usage: dart run tool/try_interior_review.dart <folder> '
-      '[--provider gemini|claude] [--model <name>] [--env formspree.env.json]',
+      '[--provider gemini|claude] [--model <name>] [--env formspree.env.json] '
+      '[--pace <seconds>] [--redo]',
     );
     exitCode = 64;
     return;
@@ -88,25 +95,64 @@ Future<void> main(List<String> args) async {
 
   stdout.writeln('Reviewing ${scans.length} scan(s) with $provider.\n');
   final client = http.Client();
-  var matched = 0, missed = 0, extra = 0, failed = 0, withExpected = 0;
+  var matched = 0, missed = 0, extra = 0, withExpected = 0;
+  var failed = 0, fromSaved = 0, reviewedNow = 0, notRun = 0;
+  var quotaUsedUp = false;
+  final rows = <List<String>>[];
   try {
     for (final scan in scans) {
-      stdout.writeln('== ${scan.name} (${scan.photos.length} photo(s)) ==');
-      final Map<String, dynamic> answer;
-      try {
-        answer = await _review(client, scan, provider, key, options.model);
-      } catch (e) {
-        failed++;
-        stdout.writeln('  Review failed: $e\n');
+      if (quotaUsedUp) {
+        notRun++;
+        rows.add(_csvRow(scan, 'not run'));
         continue;
+      }
+      stdout.writeln('== ${scan.name} (${scan.photos.length} photo(s)) ==');
+      final saved = options.redo ? null : _loadSaved(scan);
+      final Map<String, dynamic> answer;
+      var status = 'saved';
+      if (saved != null) {
+        answer = saved;
+        fromSaved++;
+        stdout.writeln(
+          '  Already reviewed; showing the saved result '
+          '(add --redo to review it again).',
+        );
+      } else {
+        // Free tiers allow only so many requests a minute.
+        if (reviewedNow > 0) await Future<void>.delayed(options.pace);
+        try {
+          final result = await _review(
+            client,
+            scan,
+            provider,
+            key,
+            options.model,
+          );
+          answer = result.answer;
+          _save(scan, provider, result.model, result.answer);
+          reviewedNow++;
+          status = 'reviewed';
+        } on _QuotaUsedUp catch (e) {
+          quotaUsedUp = true;
+          notRun++;
+          rows.add(_csvRow(scan, 'not run'));
+          stdout.writeln('  Not reviewed: ${e.message}\n');
+          continue;
+        } catch (e) {
+          failed++;
+          rows.add(_csvRow(scan, 'failed', error: '$e'));
+          stdout.writeln('  Review failed: $e\n');
+          continue;
+        }
       }
       final found = _printAnswer(answer);
       final expected = scan.expected;
+      Set<String>? miss, add;
       if (expected != null) {
         withExpected++;
         final hit = found.intersection(expected);
-        final miss = expected.difference(found);
-        final add = found.difference(expected);
+        miss = expected.difference(found);
+        add = found.difference(expected);
         matched += hit.length;
         missed += miss.length;
         extra += add.length;
@@ -114,32 +160,67 @@ Future<void> main(List<String> args) async {
         stdout.writeln('  Missed:  ${miss.isEmpty ? '(none)' : miss.join('; ')}');
         stdout.writeln('  Extra:   ${add.isEmpty ? '(none)' : add.join('; ')}');
       }
+      rows.add(
+        _csvRow(scan, status, found: found, missed: miss, extra: add),
+      );
       stdout.writeln('');
     }
   } finally {
     client.close();
   }
 
-  stdout.writeln('Done. ${scans.length - failed} reviewed, $failed failed.');
+  final csv = _writeCsv(root, rows);
+  stdout.writeln(
+    'Done. $reviewedNow reviewed now, $fromSaved from saved results, '
+    '$failed failed, $notRun not run.',
+  );
   if (withExpected > 0) {
     stdout.writeln(
       'Against expected findings in $withExpected scan(s): '
       '$matched matched, $missed missed, $extra extra.',
     );
   }
+  if (csv != null) stdout.writeln('Summary of every room: $csv');
+  if (quotaUsedUp) {
+    stdout.writeln(
+      "\nGemini's free requests for today are used up. They reset at "
+      'midnight Pacific time (3 AM Eastern). Run the same command again '
+      'after that: rooms already reviewed are skipped.',
+    );
+  } else if (failed > 0) {
+    stdout.writeln(
+      '\nRun the same command again to retry the failed rooms; rooms already '
+      'reviewed are skipped.',
+    );
+  }
 }
 
 class _Options {
-  _Options(this.folder, this.provider, this.model, this.envFile);
+  _Options(
+    this.folder,
+    this.provider,
+    this.model,
+    this.envFile,
+    this.pace,
+    this.redo,
+  );
   final String folder;
   final String? provider;
   final String? model;
   final String envFile;
+
+  /// Wait between rooms, to stay under a free tier's requests a minute.
+  final Duration pace;
+
+  /// Review rooms again even when they have a saved result.
+  final bool redo;
 }
 
 _Options? _parseArgs(List<String> args) {
   String? folder, provider, model;
   var envFile = 'formspree.env.json';
+  var pace = const Duration(seconds: 15);
+  var redo = false;
   var i = 0;
   String next() => i < args.length ? args[i++] : '';
   while (i < args.length) {
@@ -152,6 +233,12 @@ _Options? _parseArgs(List<String> args) {
         model = next();
       case '--env':
         envFile = next();
+      case '--pace':
+        final seconds = int.tryParse(next());
+        if (seconds == null || seconds < 0) return null;
+        pace = Duration(seconds: seconds);
+      case '--redo':
+        redo = true;
       case '-h' || '--help':
         return null;
       default:
@@ -160,7 +247,7 @@ _Options? _parseArgs(List<String> args) {
     }
   }
   if (folder == null) return null;
-  return _Options(folder, provider, model, envFile);
+  return _Options(folder, provider, model, envFile, pace, redo);
 }
 
 ({String gemini, String claude}) _loadKeys(String envFile) {
@@ -186,7 +273,8 @@ _Options? _parseArgs(List<String> args) {
 }
 
 class _Scan {
-  _Scan(this.name, this.photos, this.expected);
+  _Scan(this.dir, this.name, this.photos, this.expected);
+  final Directory dir;
   final String name;
   final List<({File file, String label})> photos;
   final Set<String>? expected;
@@ -248,7 +336,7 @@ _Scan? _scanIn(Directory dir) {
       }
     }
   }
-  return _Scan(name, photos.take(_maxPhotos).toList(), expected);
+  return _Scan(dir, name, photos.take(_maxPhotos).toList(), expected);
 }
 
 String _ext(String path) {
@@ -275,7 +363,7 @@ List<int> _prepare(File file) {
   return img.encodeJpg(sized, quality: 85);
 }
 
-Future<Map<String, dynamic>> _review(
+Future<({Map<String, dynamic> answer, String model})> _review(
   http.Client client,
   _Scan scan,
   String provider,
@@ -293,18 +381,27 @@ Future<Map<String, dynamic>> _review(
     ));
   }
   final count = images.length;
-  final text = provider == 'claude'
-      ? await _askClaude(client, images, count, key, model ?? _claudeModel)
+  final reply = provider == 'claude'
+      ? (
+          text: await _askClaude(
+            client,
+            images,
+            count,
+            key,
+            model ?? _claudeModel,
+          ),
+          model: model ?? _claudeModel,
+        )
       : await _askGemini(client, images, count, key, model);
-  final cleaned = _stripFence(text);
+  final cleaned = _stripFence(reply.text);
   final decoded = jsonDecode(cleaned);
   if (decoded is! Map<String, dynamic>) {
     throw const FormatException('The answer was not a JSON object');
   }
-  return decoded;
+  return (answer: decoded, model: reply.model);
 }
 
-Future<String> _askGemini(
+Future<({String text, String model})> _askGemini(
   http.Client client,
   List<({String caption, String data})> images,
   int count,
@@ -348,9 +445,14 @@ Future<String> _askGemini(
           },
   };
 
-  final models = model != null ? [model] : _geminiModels;
+  final models = [
+    for (final m in model != null ? [model] : _geminiModels)
+      if (!_usedUpModels.contains(m)) m,
+  ];
   http.Response? r;
+  var usedModel = '';
   for (final m in models) {
+    usedModel = m;
     var legacy = false;
     for (var tries = 0; tries < 2; tries++) {
       r = await _postWithRetries(
@@ -369,12 +471,23 @@ Future<String> _askGemini(
       if (!rejectsFormat || legacy) break;
       legacy = true;
     }
-    if (r!.statusCode != 404 && !_isBusy(r.statusCode)) break;
+    final answered = r!;
+    if (_isDailyLimit(answered)) {
+      _usedUpModels.add(m);
+      stdout.writeln('  $m has used up its free requests for today.');
+    } else if (answered.statusCode != 404 && !_isBusy(answered.statusCode)) {
+      break;
+    }
     if (m != models.last) {
-      stdout.writeln('  $m did not answer; trying ${models[models.indexOf(m) + 1]}.');
+      stdout.writeln('  Trying ${models[models.indexOf(m) + 1]} instead.');
     }
   }
-  if (r!.statusCode != 200) {
+  if (r == null || models.every(_usedUpModels.contains)) {
+    throw const _QuotaUsedUp(
+      "Gemini's free requests for today are used up for every model.",
+    );
+  }
+  if (r.statusCode != 200) {
     throw HttpException('Gemini answered ${r.statusCode}: ${_short(r.body)}');
   }
   final message = jsonDecode(utf8.decode(r.bodyBytes)) as Map;
@@ -388,10 +501,11 @@ Future<String> _askGemini(
     throw FormatException('Gemini stopped early ($finish)');
   }
   final parts = ((first['content'] as Map?)?['parts'] as List?) ?? const [];
-  return [
+  final text = [
     for (final p in parts.whereType<Map>())
       if (p['thought'] != true && p['text'] is String) p['text'] as String,
   ].join();
+  return (text: text, model: usedModel);
 }
 
 Future<String> _askClaude(
@@ -484,7 +598,8 @@ Future<http.Response> _postWithRetries(
       final r = await client
           .post(uri, headers: headers, body: body)
           .timeout(_requestTimeout);
-      if (!_isBusy(r.statusCode) || last) return r;
+      // A daily limit won't lift in two minutes, so don't wait on it.
+      if (!_isBusy(r.statusCode) || last || _isDailyLimit(r)) return r;
       await _waitToRetry(
         service,
         r.statusCode == 429
@@ -540,6 +655,112 @@ Duration? _retryAfter(http.Response r) {
   return Duration(seconds: seconds);
 }
 
+/// Gemini models that answered this run that their free requests for the
+/// day are used up, so later rooms skip straight past them.
+final _usedUpModels = <String>{};
+
+/// True when a 429 names a per-day quota, which resets at midnight Pacific
+/// time, rather than a per-minute one.
+bool _isDailyLimit(http.Response r) {
+  if (r.statusCode != 429) return false;
+  final b = r.body.toLowerCase();
+  return b.contains('perday') || b.contains('per day') || b.contains('daily');
+}
+
+class _QuotaUsedUp implements Exception {
+  const _QuotaUsedUp(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+const _resultFile = 'interior_review_result.json';
+const _summaryFile = 'interior_review_results.csv';
+
+File _resultOf(_Scan scan) =>
+    File('${scan.dir.path}${Platform.pathSeparator}$_resultFile');
+
+List<String> _photoNames(_Scan scan) => [
+  for (final p in scan.photos) p.file.uri.pathSegments.last,
+];
+
+/// The saved answer for [scan], or null when there is none or its photos
+/// have changed since.
+Map<String, dynamic>? _loadSaved(_Scan scan) {
+  final file = _resultOf(scan);
+  if (!file.existsSync()) return null;
+  try {
+    final saved = jsonDecode(file.readAsStringSync());
+    if (saved is! Map) return null;
+    final photos = saved['photos'];
+    if (photos is! List || photos.join('\n') != _photoNames(scan).join('\n')) {
+      return null;
+    }
+    final answer = saved['answer'];
+    return answer is Map<String, dynamic> ? answer : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+void _save(
+  _Scan scan,
+  String provider,
+  String model,
+  Map<String, dynamic> answer,
+) {
+  try {
+    _resultOf(scan).writeAsStringSync(
+      const JsonEncoder.withIndent('  ').convert({
+        'reviewed_at': DateTime.now().toUtc().toIso8601String(),
+        'provider': provider,
+        'model': model,
+        'photos': _photoNames(scan),
+        'answer': answer,
+      }),
+    );
+  } catch (e) {
+    stdout.writeln('  Could not save the result: $e');
+  }
+}
+
+List<String> _csvRow(
+  _Scan scan,
+  String status, {
+  Set<String>? found,
+  Set<String>? missed,
+  Set<String>? extra,
+  String error = '',
+}) => [
+  scan.name,
+  status,
+  (found ?? const <String>{}).join(' | '),
+  (found ?? const <String>{}).any(InteriorReview.safetyTitles.contains)
+      ? 'yes'
+      : '',
+  (scan.expected ?? const <String>{}).join(' | '),
+  (missed ?? const <String>{}).join(' | '),
+  (extra ?? const <String>{}).join(' | '),
+  error.length > 200 ? '${error.substring(0, 200)}…' : error,
+];
+
+/// Writes the summary table and returns its path, or null if it failed.
+String? _writeCsv(Directory root, List<List<String>> rows) {
+  String cell(String v) => '"${v.replaceAll('"', '""')}"';
+  final lines = [
+    'room,status,findings,safety,expected,missed,extra,error',
+    for (final r in rows) r.map(cell).join(','),
+  ];
+  final file = File('${root.path}${Platform.pathSeparator}$_summaryFile');
+  try {
+    file.writeAsStringSync('${lines.join('\r\n')}\r\n');
+    return file.path;
+  } catch (e) {
+    stdout.writeln('Could not write $_summaryFile: $e');
+    return null;
+  }
+}
+
 /// Prints the answer and returns the titles it found.
 Set<String> _printAnswer(Map<String, dynamic> answer) {
   if (answer['shows_home_interior'] == false) {
@@ -547,7 +768,12 @@ Set<String> _printAnswer(Map<String, dynamic> answer) {
   }
   final notes = (answer['photo_notes'] as List?) ?? const [];
   for (var i = 0; i < notes.length; i++) {
-    stdout.writeln('  Photo ${i + 1}: ${notes[i]}');
+    // The model sometimes starts its note with "Photo 1:" itself.
+    final note = '${notes[i]}'.replaceFirst(
+      RegExp(r'^\s*photo\s*\d+\s*[:.-]\s*', caseSensitive: false),
+      '',
+    );
+    stdout.writeln('  Photo ${i + 1}: $note');
   }
   final findings = ((answer['findings'] as List?) ?? const [])
       .whereType<Map>()

@@ -15,7 +15,7 @@ abstract final class InteriorReview {
     'Active Leak / Dripping Water':
         'Water visibly dripping, running or pooling right now, or a wet sheen on a ceiling, wall or floor.',
     'Sagging or Bulging Ceiling':
-        'A ceiling that droops, bulges or hangs down, often from water above it.',
+        'A ceiling that droops, bulges, hangs down or has partly fallen, often from water above it.',
     'Ceiling Water Stain':
         'A brown, yellow or ringed stain on a ceiling, with no sagging.',
     'Wall Water Stain / Bubbling Paint':
@@ -106,11 +106,13 @@ Indoor photos are often dim. Shadows, lamp light, flash glare, ceiling texture (
 
 A photo cannot show whether a surface is wet now, whether moisture is inside a wall, or what is behind drywall. Report Active Leak / Dripping Water only when you can see dripping, running or pooled water, or a clear wet sheen. Otherwise describe a stain as a stain, and say in what_i_see when only a moisture check by a pro can tell whether it is still active. Never say mold is confirmed: use Possible Mold or Mildew and say a pro or a test can confirm it.
 
-A ceiling that visibly droops or bulges is High: it can hold water and fall. Water touching or right next to an outlet, switch, light or wiring is High. A hole in the floor, or a floor that sags or looks unsafe to walk on, is Hole or Unsafe Floor and High: someone can fall through it. Say plainly in what_i_see why each of these is urgent.
+A ceiling that visibly droops, bulges, hangs down or has partly fallen is Sagging or Bulging Ceiling and High, even when framing shows: the rest can hold water and fall. Use Damaged / Missing Plaster or Drywall for walls, and for ceilings only when a small patch is missing and nothing hangs. Water touching or right next to an outlet, switch, light or wiring is High. A hole in the floor, or a floor that sags or looks unsafe to walk on, is Hole or Unsafe Floor and High: someone can fall through it. Say plainly in what_i_see why each of these is urgent.
 
 Before listing findings, write photo_notes: one short line for each photo, in order, saying what room or surface it shows and what damage you see, or "no damage seen". For each photo, check the ceiling, the walls, the floor and baseboards, windows and sills, and any pipes or fixtures you can see.
 
 Use Wall Water Stain / Bubbling Paint only when you can see water marks, tide lines or bubbling; paint that is simply flaking is Peeling / Flaking Interior Paint, and plaster or drywall that has fallen away is Damaged / Missing Plaster or Drywall. A photo that shows a porch, garage or shed still counts; say in location which space it is.
+
+Walls or ceilings opened on purpose for a renovation are not damage: straight clean cuts, new framing or insulation, tools, materials or an unfinished space under construction, with no water marks, rot or breakage. Say in photo_notes that the space is being renovated and report no finding for the opened areas; still report any real damage you see in the same photo.
 
 Do not call a repair structural unless you can see framing, beams, joists or a wall or floor that has shifted; plaster that fell off brick is a surface repair until a pro says otherwise.
 

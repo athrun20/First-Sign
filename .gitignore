@@ -73,3 +73,6 @@ app.*.map.json
 # Indoor photos for trying the interior review (docs/INTERIOR_REVIEW_TRY.md).
 # Real rooms are private, so they stay on your computer.
 /interior_test_set/
+/room_test_set/
+interior_review_result.json
+interior_review_results.csv

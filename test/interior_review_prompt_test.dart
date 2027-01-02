@@ -58,6 +58,11 @@ void main() {
       expect(prompt, contains('shows_home_interior'));
     });
 
+    test('treats a fallen ceiling as a safety finding and renovation as no damage', () {
+      expect(prompt, contains('has partly fallen is Sagging or Bulging Ceiling'));
+      expect(prompt, contains('opened on purpose for a renovation are not damage'));
+    });
+
     test('asks for a finding for every damage it notes', () {
       expect(prompt, contains('make sure every damage you noted has a finding'));
     });
